@@ -44,7 +44,7 @@ For each attempt, the router first picks from the primaries. A primary drops out
 | not connected, or at its session limit | **Yes** |
 | **rate-limited (held off after a `429`)** | **No.** A held-off primary is skipped only while another primary is ready. When every primary is held off, the one whose hold-off ends soonest is used. See [Rate-limited upstreams](retry.md#rate-limited-upstreams) |
 | **slow** | **Not directly.** After the [per-attempt window](timeout.md) the router asks the next primary while the slow attempt keeps running. A backup is asked only once every primary is busy on the request |
-| named by `router-select-provider` | **Not on the first attempt.** The named primary gets the first attempt. If it fails, the retry goes through normal selection and can reach a backup. With `router-select-provider-strict: true` the request never leaves the named primary. See [Pinning](#pinning) |
+| named by `router-select-provider` | **No.** The named primary answers, or the request fails. With `router-select-provider-allow-retry: true`, the named primary gets the first attempt, and if it fails, the retry goes through normal selection and can reach a backup. See [Pinning](#pinning) |
 
 A URL is switched off after `--bench-after` consecutive failures (default `50`). A provider is blocked when all of its URLs are switched off. Only failures that are the node's fault count: a rate limit, an unsupported method or a caller mistake does not.
 
@@ -171,14 +171,14 @@ Before it gives up on blocked nodes, the router lends one switched-off URL to th
 
 ### Pinning
 
-[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked or unknown, the request fails the same way, and no other node is tried.
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked or busy, the request fails the same way, and no other node is tried. A name the router has no node for gets `400` and `Selected provider is not configured`.
 
 What happens once the named primary is asked depends on the headers:
 
-- **`router-select-provider` alone.** The pin covers the first attempt only. If the primary returns an error or is slow, the retry or hedge goes through normal selection: the other primaries first, then the backups.
-- **With `router-select-provider-strict: true`.** The named primary answers, or the request fails. Its error goes back to the caller as is, with no `Router-Retries` header. If it stays silent, the caller gets `504` when the budget ends. Nothing is sent to another node, so a backup is never asked.
+- **`router-select-provider` alone.** The named primary answers, or the request fails. Its error goes back to the caller as is, with no `Router-Retries` header. If it stays silent, the caller gets `504` when the budget ends. Nothing is sent to another node, so a backup is never asked.
+- **With `router-select-provider-allow-retry: true`.** The pin covers the first attempt only. If the primary returns an error or is slow, the retry or hedge goes through normal selection: the other primaries first, then the backups.
 
-A [sticky](#sticky-sessions) request behaves like a strict pin.
+A [sticky](#sticky-sessions) request behaves like `router-select-provider` alone, with or without `router-select-provider-allow-retry`.
 
 ### Sticky sessions
 

@@ -53,7 +53,7 @@ The name must be a `direct-rpc` (primary) node. A [backup](../configuration/fail
     (see [Response headers](#response-headers)). If you send it as a *request* header, it
     has no effect and the router silently ignores it.
 
-**When to use:** debugging an upstream, or an A/B comparison of responses. For a sequence of calls that has to stay on one node, use [`router-stickiness`](#keep-a-session-on-one-node) instead: after an error, a plain pin is retried on another node.
+**When to use:** debugging an upstream, an A/B comparison of responses, or a sequence of calls on a node you choose, where an answer from another node would be wrong. For example, you read the chain head from that node and then fetch that block, or you use state that exists only on that node.
 
 ```bash
 curl -X POST http://127.0.0.1:3360 \
@@ -75,7 +75,7 @@ curl -X POST http://127.0.0.1:3360 \
   -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
 ```
 
-If the node is unreachable, the request then does not return a cached answer. It is retried on another node, so check [`Router-Provider-Address`](#response-headers): the pinned node is listed first and the node that answered last. With `router-select-provider-strict: true` the request fails instead.
+If the node is unreachable, the request then fails with an error instead of returning a cached answer.
 
 !!! note "A pinned write goes to the pinned node only"
     A write, such as `eth_sendRawTransaction`, is normally sent to every node at once, so one
@@ -84,10 +84,6 @@ If the node is unreachable, the request then does not return a cached answer. It
     is sent to the pinned node only and gives up that broadcast. The reply's
     [`router-fast-tx-participants`](#response-headers) header names the nodes that received the write.
     To keep the broadcast, send writes without a pin.
-
-    One exception: if the pinned node refuses the write with a rate limit (`429`), the node did
-    not take it. A plain `router-select-provider` write is then sent to the other nodes. A sticky
-    write, or one with `router-select-provider-strict: true`, gets the `429`.
 
 ## Keep a session on one node
 
@@ -250,7 +246,7 @@ Smart Router adds metadata to every response about how the relay was served. The
 | Header | Meaning |
 |---|---|
 | `Router-Provider-Address` | The node that finally served the response. When the request was retried or hedged, it is a comma-separated list of every node asked, in the order they were asked, with the node whose answer was returned last. When no node answered, it lists the nodes asked. The literal value **`Cached`** means the [cache](../deployment/cache/index.md) answered and the router contacted *no* node, even when the request named one with `router-select-provider`. No header marks a [backup](../configuration/failover/backup.md). Compare the names with your `backup-direct-rpc` list. |
-| `Router-Retries` | Number of attempts after the first, retries and hedges alike, including a hedge still running when the reply was built. Absent when `0`, and always absent on a write. A request with `router-stickiness` or `router-select-provider-strict: true` makes one attempt, so it never carries this header. |
+| `Router-Retries` | Number of attempts after the first, retries and hedges alike, including a hedge still running when the reply was built. Absent when `0`, and always absent on a write. A pinned request, one with `router-stickiness` or with `router-select-provider` but not `router-select-provider-allow-retry: true`, makes one attempt, so it never carries this header. |
 | `Provider-Latest-Block` | Latest block the serving node reported. |
 | `router-fast-tx-participants` | On a write only: the nodes the router sent it to, in brackets and space-separated, e.g. `[node-a node-b]`. A single name means the write was not broadcast, for example because it was [pinned](#pin-to-a-specific-node). |
 | `Router-Guid` | Unique request id. Use it to find the request in logs and traces. |
