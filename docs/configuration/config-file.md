@@ -238,6 +238,17 @@ cross-validation:
 | `per-group-quorum` | Require each of `min-groups` groups to reach the threshold on its own (needs `min-groups > 1`). |
 | `forbid-caller-cv` | Disable cross-validation for this method, even if a client sends the headers. Cannot be combined with `enabled`. |
 
+!!! warning "Node URL `methods` lists narrow the providers a policy counts"
+    A request is cross-validated among the providers that can take its method on its add-on and
+    extensions. A provider whose node URLs' [`methods`](#methods-restricting-a-url-to-some-methods)
+    lists leave the method out is not one of them. A `max-participants` floor or a `min-groups`
+    above the providers left is refused with `insufficient-capacity` or `insufficient-groups`
+    before any node is asked. In the example above, `eth_getLogs` needs three providers with a URL
+    for it. Earlier versions answered such a request from the providers left. The startup log
+    warns about a policy that cannot be met. `max-participants: primary` and `all` count only
+    those providers, so a `methods` list alone never leaves them unmet while every configured
+    provider is up.
+
 ## Secrets
 
 Never commit API keys. Put them in upstream URLs or `auth-config` as `${VAR}`

@@ -78,9 +78,9 @@ A node URL can be restricted to some methods with [`methods`](config-file.md#met
 1. The first such request picks a node that has a URL for the method, by the normal selection rules.
 2. That node is kept for every method the session's first node has no URL for. A head read and the fetch that follows it are answered by the same node.
 3. The session keeps its first node for the methods that node serves. A filter created on it is still read on it.
-4. The second node is a choice like the first: written to the cache backend, claimed first-writer-wins, and kept as long as the first.
+4. The second node is a choice of its own. It lasts about two router epochs from when it was picked, like the session's own choice, but on its own schedule. With `--shared-state` it is written to the cache backend and claimed first-writer-wins, so every replica uses the same second node. Without it, each replica keeps its own in memory, as it does the session's own choice.
 
-If the second node has no URL for a later method either, that method gets a third node the same way, and so on. Each method stays on the node it got.
+If the second node has no URL for a later method either, that method gets a third node the same way, and so on. Each method stays on the node it got until that choice expires.
 
 ## When to use it
 
@@ -131,14 +131,14 @@ A request fails if that node cannot serve it (it is busy, or behind the block th
 
 | Metric | Meaning |
 |---|---|
-| `smartrouter_csm_sticky_claims_total{outcome="local_hit"}` | answered from this replica's own memory, with no round trip. This is the steady state |
+| `smartrouter_csm_sticky_claims_total{outcome="local_hit"}` | answered from this replica's own memory, with no round trip. This is the steady state. A request for a method the session's node has no URL for resolves two choices, the session's and its second node's, so it adds two to these counts |
 | `{outcome="adopted"}` | used a choice another replica made. **Zero across a multi-replica fleet means replicas are not sharing.** Check the cache backend and `--shared-state` |
 | `{outcome="claimed"}` | this replica made the choice |
 | `{outcome="lost_race"}` | chose at the same moment as another replica and adopted the winning choice |
 | `{outcome="error"}` | the cache backend could not be reached, so the request failed |
 | `{outcome="no_candidate"}` | no upstream was available to choose from. This is a pool problem, not a cache problem |
 | `{outcome="invalidated"}` | a stored choice was dropped because its node could not serve |
-| `smartrouter_csm_sticky_sessions` | live session choices held by this replica |
+| `smartrouter_csm_sticky_sessions` | live session choices held by this replica. A session's second (or third) node is a choice of its own, so such a session holds two (or more) |
 
 `error`, `no_candidate` and `invalidated` are the series that rise when something is wrong. An alert on `error` alone shows healthy while sticky requests fail for the other two reasons.
 
