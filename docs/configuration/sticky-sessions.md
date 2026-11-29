@@ -71,13 +71,24 @@ curl -X POST http://127.0.0.1:3360 \
 
 A session's choice lasts about two router epochs (30 minutes at the default `--epoch-duration`). After that, the next request picks a node again.
 
+### A method the session's node has no URL for
+
+A node URL can be restricted to some methods with [`methods`](config-file.md#methods-restricting-a-url-to-some-methods). When a session's node has no URL for a request's method, the request cannot go to that node. The session then gets a **second node**:
+
+1. The first such request picks a node that has a URL for the method, by the normal selection rules.
+2. That node is kept for every method the session's first node has no URL for. A head read and the fetch that follows it are answered by the same node.
+3. The session keeps its first node for the methods that node serves. A filter created on it is still read on it.
+4. The second node is a choice like the first: written to the cache backend, claimed first-writer-wins, and kept as long as the first.
+
+If the second node has no URL for a later method either, that method gets a third node the same way, and so on. Each method stays on the node it got.
+
 ## When to use it
 
 | Scenario | Sticky session? |
 |---|---|
 | Two or more calls that must agree: read the head, then fetch that block | **Yes**. This is what it is for |
 | Node-side state tied to one node, such as an `eth_newFilter` id or a subscription handle | **Yes** |
-| Read-your-own-write after `eth_sendRawTransaction` | **Yes**. The write itself then goes to the session's node only, not to every node: a sticky write gives up the broadcast. Send the write without the header if you want the broadcast, and the follow-up reads with it |
+| Read-your-own-write after `eth_sendRawTransaction` | **Yes**. The write itself then goes to the session's node for that method only, not to every node: a sticky write gives up the broadcast. Send the write without the header if you want the broadcast, and the follow-up reads with it |
 | Independent single reads with no relationship to each other | No. Pinning gives up the optimizer's choice with no benefit |
 | A specific node you already know by name | No. Use [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) |
 
@@ -94,9 +105,9 @@ If either is missing, each replica keeps its own private table. The header still
 
 ## What happens when the session cannot be honoured
 
-The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer.
+The guarantee is **route to the session's node for the request's method, or fail**. That node is the session's own node, or, for a method its node has no URL for, the session's second node (see [above](#a-method-the-sessions-node-has-no-url-for)). The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer.
 
-A request fails if the session's node cannot serve it, or if the cache backend that holds the session's choice is unreachable.
+A request fails if that node cannot serve it (it is busy, or behind the block the request needs), or if the cache backend that holds the session's choice is unreachable. A node taken out of rotation by health checks is replaced: within one replica, the session moves to a new node for those methods. With `--shared-state`, requests fail until the node is back or the session's choice expires.
 
 !!! info "Requests without the header are never affected"
     This applies only to traffic that carries `router-stickiness`. All other traffic is served as usual.
@@ -105,7 +116,7 @@ A request fails if the session's node cannot serve it, or if the cache backend t
 
 | Directive | Behaviour |
 |---|---|
-| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. With `router-select-provider-allow-retry: true`, a named node that has no URL for the request's method is passed over, and the session's node for the method answers. |
 | [Cross-validation](failover/cross-validation.md) | Wins. Cross-validation needs several nodes, so it cannot be pinned to one. |
 | [`router-extension`](../api/directives.md#override-the-extension) | A session id used for both plain and `archive` calls gets a separate node for each. |
 | [Retry](failover/retry.md) | A retry after a real error goes to a different node on purpose. |
@@ -113,7 +124,7 @@ A request fails if the session's node cannot serve it, or if the cache backend t
 ## Trade-offs
 
 - **Availability**: the guarantee is fail-closed, so a request fails rather than being served by another node. Traffic without the header is unaffected.
-- **Node selection**: a session stays on the node chosen first, even if another becomes a better choice during the session. The router makes the choice again about every two epochs.
+- **Node selection**: a session stays on the node chosen first (and on its second node, for methods the first has no URL for), even if another becomes a better choice during the session. The router makes the choice again about every two epochs.
 - **Latency**: the first request for a session on each replica needs one lookup in the cache backend. Later requests are answered from that replica's own memory.
 
 ## Observability

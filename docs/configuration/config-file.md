@@ -157,7 +157,7 @@ Name each method as the chain spec names it. A method the spec does not define n
 Across providers:
 
 - A provider with no URL for a request's method is not offered that request, as a provider without the request's add-on is not.
-- A [sticky session](sticky-sessions.md) whose provider has no URL for a request's method gets that request answered by another provider, and keeps its provider for the methods that provider serves. This holds with and without `--shared-state`.
+- A [sticky session](sticky-sessions.md#a-method-the-sessions-node-has-no-url-for) whose provider has no URL for a request's method gets a second provider, kept for every such method, and keeps its own provider for the methods that provider serves. This holds with and without `--shared-state`.
 - `router-select-provider` naming a provider with no URL for the method is refused. With `router-select-provider-allow-retry: true`, the request goes to the rest of the pool.
 
 The router's own checks still reach every URL, whatever its list. When it loads a provider it verifies each URL with its chain's checks (on EVM chains, for example, `eth_chainId`, `eth_getCode` and `eth_blockNumber`), and it reads each URL's chain head while it runs. A URL whose node answers only its listed methods fails that verification and is dropped. A URL with a `methods` list must also answer its chain's verification and head methods.
