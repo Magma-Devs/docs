@@ -15,7 +15,8 @@ The `router-*` and `Router-*` header names on this page are available from v1.7.
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | [Prefer](#pin-to-a-specific-node) one named upstream. The cache is still checked first. |
+| `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream: it answers, or the request fails. The cache is still checked first. |
+| `router-select-provider-allow-retry` | With `router-select-provider`, [let failover reach the rest of the pool](#allow-failover-from-a-pinned-node) when the named upstream fails. |
 | `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. |
 | `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). |
 | `router-extension` | [Force an extension](#override-the-extension) such as `archive`. |
@@ -32,9 +33,15 @@ Each header has its own section below. The router sends metadata back in [respon
 router-select-provider: <upstream-name>
 ```
 
-This header sets a **preference** for one named upstream at node selection. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, [failover](../configuration/failover/index.md) policies still apply to the rest of the pool.
+This header pins the request to one named upstream. It skips the QoS optimizer, and the named upstream answers the request, or the request fails. No other node serves it:
 
-The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked or unknown.
+- If the node answers with an error, the router returns that error. It does not retry the request on another node, so the reply carries no `Router-Retries` header.
+- If the node is slow, the router waits for it, up to the request's time budget. It does not send a hedge to another node.
+- On a call for the `latest` block, the router checks that the node is not too far behind the chain tip. If it is, the request fails with `500` and `pinned provider is too far behind the chain tip`, and the node is not asked. A call for a specific block number is not checked.
+
+The name must be a `direct-rpc` (primary) node. A name the router has no node for gets `400` and `Selected provider is not configured`. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request when the pinned node is blocked or busy. In each case no other node is tried.
+
+To let the rest of the pool answer when the named node fails, also send [`router-select-provider-allow-retry: true`](#allow-failover-from-a-pinned-node). An empty `router-select-provider` value names no node, so the request is not pinned. [Cross-validation](#request-cross-validation) overrides the pin, because it needs several nodes. There is no `router-select-provider-strict` directive: the pin is strict without it.
 
 !!! warning "The cache answers first - a pinned request may never reach the named node"
     The router checks the response cache **before** node selection runs, and pinning does
@@ -53,7 +60,7 @@ The name must be a `direct-rpc` (primary) node. A [backup](../configuration/fail
     (see [Response headers](#response-headers)). If you send it as a *request* header, it
     has no effect and the router silently ignores it.
 
-**When to use:** debugging an upstream, sticky requests within a session, or an A/B comparison of responses.
+**When to use:** debugging an upstream, an A/B comparison of responses, or a sequence of calls on a node you choose, where an answer from another node would be wrong. For example, you read the chain head from that node and then fetch that block, or you use state that exists only on that node.
 
 ```bash
 curl -X POST http://127.0.0.1:3360 \
@@ -83,7 +90,29 @@ If the node is unreachable, the request then fails with an error instead of retu
     writes alike: a write that carries `router-select-provider` (or [`router-stickiness`](#keep-a-session-on-one-node))
     is sent to the pinned node only and gives up that broadcast. The reply's
     [`router-fast-tx-participants`](#response-headers) header names the nodes that received the write.
-    To keep the broadcast, send writes without a pin.
+    If the pinned node refuses the write with a rate limit (`429`), the caller gets the `429`. With
+    [`router-select-provider-allow-retry: true`](#allow-failover-from-a-pinned-node), the router sends the
+    write on to the other nodes instead. To keep the broadcast, send writes without a pin.
+
+## Allow failover from a pinned node
+
+```
+router-select-provider-allow-retry: true
+```
+
+Send this header together with `router-select-provider`. The named node gets the first attempt. If it answers with an error or is slow, the retry or the hedge goes through the usual [failover](../configuration/failover/index.md) and can reach the rest of the pool. On a call for the `latest` block, a named node too far behind the chain tip is passed over, and a fresher node answers.
+
+Only the value `true` (any letter case) turns it on. `false`, or any other value, leaves the pin strict. Without `router-select-provider` the header has no effect, and it never loosens [`router-stickiness`](#keep-a-session-on-one-node). This header is available from v1.7.1.
+
+**When to use:** you prefer one node, but an answer from another node is acceptable when that node fails.
+
+```bash
+curl -X POST http://127.0.0.1:3360 \
+  -H 'Content-Type: application/json' \
+  -H 'router-select-provider: my-eth-upstream-1' \
+  -H 'router-select-provider-allow-retry: true' \
+  -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
+```
 
 ## Keep a session on one node
 
@@ -108,7 +137,7 @@ curl -X POST http://127.0.0.1:3360 \
   -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
 ```
 
-To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node cannot serve a request, the request fails. No other node serves it. A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)). See [Sticky sessions](../configuration/sticky-sessions.md) for the full behaviour and limits.
+To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node cannot serve a request, or answers with an error, the request fails. No other node serves it, and the router does not retry it elsewhere. A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)). See [Sticky sessions](../configuration/sticky-sessions.md) for the full behaviour and limits.
 
 ## Force a cache refresh
 
@@ -168,7 +197,7 @@ router-providers-block: my-eth-upstream-3,my-eth-upstream-4
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | Prefer one named node for this request (the [pin](#pin-to-a-specific-node) header). A cache hit still answers before selection runs. |
+| `router-select-provider` | Pin one named node for this request (the [pin](#pin-to-a-specific-node) header). A cache hit still answers before selection runs. |
 | `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. |
 
 You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. The router never falls back to a node you excluded.

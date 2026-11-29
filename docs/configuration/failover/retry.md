@@ -105,7 +105,14 @@ subscriptions, so a rate-limited node is not re-probed on a fixed schedule eithe
 
 ## Pinning to one node
 
-The `router-select-provider` header pins the request to a specific upstream. If that upstream fails, retry runs **on the rest of the pool**. Pinning does not turn off retry. See [Directives](../../api/directives.md).
+A pinned request is **never retried or hedged on another node**. Two kinds of request are pinned:
+
+- a request with [`router-stickiness`](../sticky-sessions.md);
+- a request with [`router-select-provider`](../../api/directives.md#pin-to-a-specific-node), unless it also sends `router-select-provider-allow-retry: true`.
+
+If the node answers with an error, the router returns that error to the caller, with no `Router-Retries` header.
+
+With [`router-select-provider-allow-retry: true`](../../api/directives.md#allow-failover-from-a-pinned-node), the named node gets the first attempt, and retry runs **on the rest of the pool**. That header does not loosen `router-stickiness`.
 
 ## Observability
 
