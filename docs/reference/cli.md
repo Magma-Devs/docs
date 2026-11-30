@@ -32,7 +32,7 @@ smartrouter <config.yml> --use-static-spec specs/ [flags...]
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--use-static-spec` | - | Load specs from a file, a directory, or a remote GitHub/GitLab URL. You can repeat the flag. For the same chain id, later sources override earlier ones. |
+| `--use-static-spec` | - | Required: load specs from a file, a directory, or a remote GitHub/GitLab URL. You can repeat the flag. For the same chain id, later sources override earlier ones. |
 | `--github-token` | - | GitHub PAT for private spec repos or higher rate limits. |
 | `--gitlab-token` | - | GitLab PAT for private spec repos. |
 
@@ -203,13 +203,13 @@ Latency is never shared, because a peer's round-trip says nothing about this pod
 | `--ban-duration-for-websocket-rate-limit-exceeded` | no ban | Ban duration once the WS rate limit is hit. |
 | `--limit-parallel-websocket-connections-per-ip` | `0` (unlimited) | Max parallel WS connections per IP. |
 | `--limit-websocket-connection-idle-time` | `1200` | WS idle timeout (seconds; default 20 min). |
-| `--skip-websocket-verification` | `false` | Skip startup WS verification for chains that require ws/wss endpoints. |
+| `--skip-websocket-verification` | `false` | Skip verification of configured WS URLs (they are still dialed). Missing WS URLs do not prevent admission; subscription-capable chains report `missing-url` and serve non-subscription traffic. |
 
 ## CORS & HTTP
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--cors-origin` | `*` | Allowed origins. |
+| `--cors-origin` | `*` | Allowed origin or comma-separated allowlist. A list echoes a matching caller origin with `Vary: Origin`; unlisted origins receive no allow-origin header. |
 | `--cors-headers` | simple-cors | Allowed headers (`*` for all). |
 | `--cors-methods` | `GET,POST,PUT,DELETE,OPTIONS` | Allowed methods. |
 | `--cors-credentials` | `true` | `Access-Control-Allow-Credentials` value. |
@@ -241,7 +241,7 @@ See [Metrics](metrics.md).
 | `--relays-health-enable` | `true` | Enable relay health checks. When `false`, `/readyz` and `/metrics/overall-health` always report `503`, so keep it on when you use a Kubernetes readiness probe. |
 | `--relays-health-interval` | `5m` | Interval between health checks while a chain is healthy. A client relay that an upstream answers with a result delays the probe, so this is how often an idle chain is re-checked. See [When readiness changes](metrics.md#when-readiness-changes). |
 | `--relays-health-unhealthy-interval` | `15s` | Probe interval while a chain is unhealthy, clamped to `--relays-health-interval`. It is also the longest a client relay that no upstream answered waits for the next probe. A router that is not ready gets no client relays, so this interval limits how fast `/readyz` follows upstreams going out of reach and coming back. |
-| `--epoch-duration` | `15m` | Duration of each epoch (e.g. `30m`). Epochs always run: if unset or `0`, the router uses `15m`. At each epoch boundary the router re-verifies the upstreams and rebuilds the serving tier. So an upstream that is demoted or recovers mid-epoch can take up to this long to show in `smartrouter_endpoint_serving_tier`. |
+| `--epoch-duration` | `15m` | Duration of each epoch (e.g. `30m`). Epochs always run: if unset or `0`, the router uses `15m`. At each epoch boundary the router re-verifies the upstreams and rebuilds the serving tier. Demotions wait for the epoch boundary. Recovery can show at the next verification retry (30s doubling to 15m, or 2s doubling to 3m while dark). See [Serving tier](metrics.md#endpoint-serving-tier). |
 | `--shutdown-grace-period` | `25s` | Graceful-shutdown deadline for in-flight requests and WS clients. |
 
 ## Logging
@@ -283,7 +283,7 @@ Flags for `smartrouter cache <host:port>`:
 | `--metrics_address` | `disabled` | Prometheus metrics address for the cache (e.g. `0.0.0.0:5555`). |
 | `--max-items` | `2147483648` | Max number of entries to keep in the cache. |
 | `--expiration` | `1h` | TTL for finalized entries. |
-| `--expiration-non-finalized` | `500ms` | TTL for non-finalized entries. |
+| `--expiration-non-finalized` | `500ms` | Minimum non-finalized TTL; before the multiplier, TTL is max(block time / 8, this floor). |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalized TTL (`1.2` = 20% longer). |
 | `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalized TTL. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |

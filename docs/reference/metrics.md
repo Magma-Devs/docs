@@ -625,3 +625,12 @@ The `error_name` and `error_category` labels come from the classifier registry. 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `smartrouter_errors_total` | Counter | `error_name`, `error_category`, `retryable`, `chain_id` | Errors classified by name, category, retryability, and chain. |
+
+## Endpoint serving tier
+
+`smartrouter_endpoint_serving_tier` is a gauge labeled by `spec` and `apiInterface`: `2` means serving primaries, `1` means backups only, and `0` means dark (no healthy providers). Demotion is reflected at the epoch boundary; recovery can appear at the next verification retry.
+
+| Alert expression | Meaning |
+|---|---|
+| `smartrouter_endpoint_serving_tier == 0` | Endpoint is dark; page the operator. |
+| `smartrouter_endpoint_serving_tier == 1` | Backups only; restore primary capacity before another failure causes an outage. |

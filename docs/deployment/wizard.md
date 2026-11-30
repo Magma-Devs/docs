@@ -65,7 +65,7 @@ Press `Esc` anywhere in the flow to step back exactly one prompt.
     - **Auth**: optional, per backend. Secrets are stored as `${VAR}` (see [Secrets](#secrets)).
 4. **Backups · Cache · Dashboard**: each is an optional step. Backups populate the
    `backup-direct-rpc` tier (same round model). Cache adds the `smartrouter cache`
-   sidecar. Dashboard adds the Prometheus + dashboard overlay.
+   sidecar. Dashboard prints instructions to attach the separate smart-router-dashboard stack to the router.
 5. **Save**: writes the config to `config/local/` and lints it. Then it runs a full
    `health <config>` check over the whole config (every node, node-url, websocket,
    and addon) **before** anything starts.
@@ -73,10 +73,9 @@ Press `Esc` anywhere in the flow to step back exactly one prompt.
    If you choose, it runs `docker compose up --build`, then smoke-tests each localhost
    listener. The `up` command adds a generated `<name>.compose.override.yml` that
    publishes exactly the ports your listeners bind. The base compose keeps its
-   example ports (3360–3362), and your ports are added on top.
+   example ports (3360–3367 and 7779), and your ports are added on top.
 
-When the dashboard is enabled, the run output prints its access details: UI at
-<http://localhost:3000> (login `admin` / `password`), API on `:8000`, Prometheus on `:9090`.
+When the dashboard is selected, the run panel prints an attach command to run from a smart-router-dashboard checkout, using `SR_CONFIG_HOST` and `ROUTER_RELAY_HOST`. The UI is at <http://localhost:3000>, the API at `:8000`, and Prometheus at `:9090`. Authentication is disabled by default; configure it as described on the [Dashboard](dashboard.md) page.
 
 ## Which specs the router loads (`SR_SPEC`)
 
@@ -93,10 +92,7 @@ local directory or a GitHub/GitLab URL, the same as the [`--use-static-spec` fla
 
 ## Secrets
 
-Auth values are never stored in the YAML. They're written as `${VAR}` placeholders into a
-gitignored `.env` and rendered via `envsubst` into the router-readable `*.yml` at run
-time. Generated configs go to `config/local/` (gitignored) by default, because the
-rendered endpoint URL contains the full API key. Treat that URL as a bearer credential.
+The wizard writes credentials to `config/local/.env` (0600) and `${VAR}` placeholders to `<name>.template.yml`. It immediately renders the real values into the router-readable `<name>.yml`. That rendered YAML contains plaintext secrets. Generated configs live under gitignored `config/local/`; protect the rendered files and never commit them. Treat upstream URLs containing API keys as bearer credentials.
 
 ## Chain icons
 

@@ -31,7 +31,7 @@ whether its primary is the sidecar or a RESP backend.
 
 ## How the router finds it
 
-The router finds the cache through `cache-be:` **in the config file**, not through a flag:
+The router finds the cache through `cache-be:` in the config file or through `--cache-be` (an explicitly passed flag takes precedence, even when empty):
 
 ```yaml
 # in your config.yml
@@ -116,7 +116,7 @@ Flags for `smartrouter cache <host:port>`:
 | `--metrics_address` | `disabled` | Prometheus metrics address (e.g. `0.0.0.0:5555`). |
 | `--max-items` | `2147483648` | Maximum number of entries to keep. |
 | `--expiration` | `1h` | TTL for finalised entries. |
-| `--expiration-non-finalized` | `500ms` | TTL for non-finalised ("latest") entries. |
+| `--expiration-non-finalized` | `500ms` | Minimum TTL for non-finalised entries. Before the multiplier, TTL is max(block time / 8, this floor), for both sidecar and RESP backends. |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalised TTL (`1.2` = 20% longer). |
 | `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalised TTL. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |

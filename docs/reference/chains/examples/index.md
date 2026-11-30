@@ -5,7 +5,7 @@ description: "Ready-to-run example configurations for popular chains."
 
 # Examples
 
-Every chain bundled in the repo's [`specs/`](https://github.com/Magma-Devs/smart-router/tree/main/specs) has a **ready-to-run example config** under [`config/smartrouter_examples/`](https://github.com/Magma-Devs/smart-router/tree/main/config/smartrouter_examples). Copy one to get started, then replace its upstreams with your own when you are ready.
+Several chains bundled in the repo's [`specs/`](https://github.com/Magma-Devs/smart-router/tree/main/specs) have a **ready-to-run example config** under [`config/smartrouter_examples/`](https://github.com/Magma-Devs/smart-router/tree/main/config/smartrouter_examples). Copy one to get started, then replace its upstreams with your own when you are ready.
 
 Each example points at public RPC vendors ([PublicNode](https://publicnode.com) and each chain's official/community endpoints), so it runs with **no API key**.
 
@@ -50,10 +50,7 @@ You run every example the same way. Pass the config as a positional argument and
 
 For another chain, change the filename to that chain's config. Then send a request to the listener it opens (port `3360` by default). Each chain page has a call you can copy and paste.
 
-!!! tip "Most examples are HTTP-only"
-    The Solana, Bitcoin, Hyperliquid (jsonrpc) and Aptos (rest) examples have no
-    websocket leg, so add `--skip-websocket-verification` when you run them. Only
-    the Ethereum example pairs each https url with a wss one, because the ETH1
-    spec needs websocket for subscriptions. It runs without the extra flag.
+!!! tip "HTTP-only examples work without a skip flag"
+    No example requires `--skip-websocket-verification`. Missing WS URLs do not block admission. On subscription-capable chains, HTTP-only nodes report `missing-url` and cannot serve subscriptions. Configured WS URLs are verified unless the flag is set.
 
-See [Run Smart Router](../../../deployment/index.md) for the cache and dashboard overlays, and [The config file](../../../configuration/config-file.md) for the config format.
+See [Run Smart Router](../../../deployment/index.md) for the cache overlays and the separate dashboard stack, and [The config file](../../../configuration/config-file.md) for the config format.

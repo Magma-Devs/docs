@@ -1,6 +1,6 @@
 ---
 title: "Cosmos"
-description: "Run Smart Router for Cosmos: example config across Tendermint RPC and REST."
+description: "Run Smart Router for Cosmos: example config across REST, gRPC and Tendermint RPC."
 ---
 
 # Cosmos
@@ -32,6 +32,8 @@ The default Cosmos setup runs three listeners, one per API interface:
 | CosmWasm | `/cosmwasm/wasm/v1/contract/...`, smart-contract queries |
 | IBC | `/ibc/apps/transfer/`, `/ibc/core/channel/`, `/ibc/core/client/`, `/ibc/core/connection/` |
 | Tendermint RPC | `status`, `block`, `tx`, `abci_query`, `validators`, `broadcast_tx_*`, etc. |
+
+In `smartrouter_multichain.yml`, Cosmos instead uses REST `3364`, Tendermint RPC `3365`, and gRPC `3366`.
 
 ## Connect a client
 
