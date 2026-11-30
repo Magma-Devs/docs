@@ -108,7 +108,7 @@ A request fails if the session's node cannot serve it, or if the cache backend t
 | [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. |
 | [Cross-validation](failover/cross-validation.md) | Wins. Cross-validation needs several nodes, so it cannot be pinned to one. |
 | [`router-extension`](../api/directives.md#override-the-extension) | A session id used for both plain and `archive` calls gets a separate node for each. |
-| [Retry](failover/retry.md) | A retry after a real error goes to a different node on purpose. |
+| [Retry](failover/retry.md) | Strict: the session node's answer, including errors, returns with `Router-Retries: 0`; no retry or hedge changes nodes. |
 
 ## Trade-offs
 

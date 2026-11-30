@@ -40,10 +40,10 @@ Smart Router's failover settings fall into three groups:
 |---|---|---|
 | CLI flags | `--set-relay-retry-limit`, `--default-processing-timeout`, `--min-relay-timeout` | startup args |
 | Per-request headers | `router-relay-timeout`, `router-select-provider` | HTTP headers or gRPC call metadata. See [Request headers](../../api/directives.md) |
-| Chain-derived defaults | integrity lag threshold, hedge tick | computed from the chain spec; you cannot currently set them in YAML |
+| Chain-derived defaults | integrity lag threshold | chain spec plus `--consistency-block-gap-factor`; hedge timing uses the tunable per-attempt window |
 
 If a setting cannot be tuned, the policy's page says so.
 
 ## Observability
 
-Every policy emits Prometheus metrics on the `--metrics-listen-address` endpoint (default `:7779`). Each policy page names the metric series it emits. The full list is in the [Metrics reference](../../reference/metrics.md). OpenTelemetry traces cover the full relay lifecycle. To send them to your collector, set `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Retry, hedge and cross-validation have dedicated metric series; backup routing has state gauges. Timeout, integrity and circuit breaking use shared metrics and logs. Enable the Prometheus endpoint with `--metrics-listen-address :7779`; the CLI default is `disabled` (Compose enables it). Each policy page describes its signals. The full list is in the [Metrics reference](../../reference/metrics.md). OpenTelemetry traces cover the full relay lifecycle. To send them to your collector, set `OTEL_EXPORTER_OTLP_ENDPOINT`.

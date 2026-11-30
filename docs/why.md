@@ -1,6 +1,6 @@
 ---
 title: "Why Smart Router?"
-description: "Cut RPC costs with caching, add reliability with automatic failover, get full request visibility, and see how Smart Router differs from a plain reverse proxy."
+description: "Cut RPC costs with caching, add reliability with automatic failover, get full request visibility, and find workloads that benefit."
 ---
 
 # Why Smart Router?

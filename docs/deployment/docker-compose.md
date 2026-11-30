@@ -11,7 +11,7 @@ faster way to start.
 
 The repo includes one parameterized compose stack. The base file
 (`docker/docker-compose.yml`) runs the **router** against any example config. Optional
-overlays add the **cache** and the **dashboard**.
+overlays add cache backends. The dashboard runs from its own repository and stack.
 
 ## Run the router
 
@@ -39,19 +39,21 @@ SR_CONFIG=config/smartrouter_examples/smartrouter_multichain.yml \
 The compose file publishes every port that any bundled example uses. A config binds
 only the listeners it declares, and the other ports stay idle.
 
+The following table is the **multichain** mapping, not the single-chain layout.
+
 | Port | Chain (index) | Interface | Used by |
 | --- | --- | --- | --- |
 | `3360` | Ethereum (`ETH1`) | JSON-RPC | eth, multichain |
-| `3361` | Solana (`SOLANA`) | JSON-RPC | solana, multichain |
-| `3362` | Bitcoin (`BTC`) | JSON-RPC | bitcoin, multichain |
-| `3363` | Hyperliquid (`HYPERLIQUID`) | JSON-RPC | hyperliquid, multichain |
-| `3364` | Cosmos Hub (`COSMOSHUB`) | REST | cosmos, multichain |
-| `3365` | Cosmos Hub (`COSMOSHUB`) | Tendermint RPC | cosmos, multichain |
-| `3366` | Cosmos Hub (`COSMOSHUB`) | gRPC | cosmos, multichain |
-| `3367` | Aptos (`APT1`) | REST | aptos, multichain |
+| `3361` | Solana (`SOLANA`) | JSON-RPC | multichain |
+| `3362` | Bitcoin (`BTC`) | JSON-RPC | multichain |
+| `3363` | Hyperliquid (`HYPERLIQUID`) | JSON-RPC | multichain |
+| `3364` | Cosmos Hub (`COSMOSHUB`) | REST | multichain |
+| `3365` | Cosmos Hub (`COSMOSHUB`) | Tendermint RPC | multichain |
+| `3366` | Cosmos Hub (`COSMOSHUB`) | gRPC | multichain |
+| `3367` | Aptos (`APT1`) | REST | multichain |
 | `7779` | - | - | router Prometheus metrics |
 
-Single-chain examples (e.g. `smartrouter_solana.yml`) bind their chain on `3360`.
+Single-chain examples (e.g. `smartrouter_solana.yml`) start on `3360`. The single Cosmos config serves REST on `3360`, gRPC on `3361`, and Tendermint RPC on `3362`.
 The `multichain` example is the only config that uses the whole `3360`–`3367` range at
 once, with one listener per chain/interface as in the table above.
 
@@ -78,7 +80,7 @@ SR_CONFIG=config/smartrouter_examples/smartrouter_eth_cached.yml \
 Without the overlay, the cache service never starts. The [Cache](cache/index.md) page
 has the full detail: what is cached, TTLs, and shared state.
 
-Two more overlays sit on top of this one:
+The Redis / Valkey overlay goes directly on the base file, replacing the sidecar overlay. Only the secondary-cache overlay layers on top of the sidecar overlay:
 
 ```bash
 # Redis / Valkey instead of the sidecar - pair with a config declaring `resp-cache:`

@@ -1,6 +1,6 @@
 ---
 title: "Circuit breaker"
-description: "Trip a circuit breaker to stop routing traffic to unhealthy providers until they recover."
+description: "End a request early when no node is left to try."
 ---
 
 # Circuit breaker
@@ -22,13 +22,13 @@ The breaker is **per-relay**, not per-node. It does not take a node out of rotat
 
 The breaker usually trips in one of three cases:
 
-1. **All nodes excluded by integrity.** Every node is too far behind the chain head and `EnableWaitForCatchup` is off, so the lag filter empties the pool. After 2 attempts to refill it, the breaker trips.
+1. **All nodes excluded by integrity.** Every node is too far behind the chain head, so the lag filter empties the pool. After 2 attempts to refill it, the breaker trips.
 2. **All nodes errored.** Every retry attempt has returned a retryable error, and the pool is exhausted.
 3. **Misconfiguration.** Endpoint definitions do not match the request, so no node is eligible at all. The breaker error shows this quickly, instead of a timeout that hides the misconfiguration.
 
-## Why this is configurable
+## Why the threshold is 2
 
-A lower threshold (e.g. `CircuitBreakerThreshold: 1`) makes failures show immediately. This is useful in development, where you want a clear error to debug a misconfiguration. A higher threshold (`5`+) gives a pool that is empty for a short time the chance to recover.
+A lower threshold (e.g. `CircuitBreakerThreshold: 1`) makes failures show immediately. Changing this requires a code change. It can be useful in development, where you want a clear error to debug a misconfiguration. A higher threshold (`5`+) gives a pool that is empty for a short time the chance to recover.
 
 The default of `2` is a balance: one false positive does not trip the breaker, but sustained failure does.
 
@@ -38,7 +38,7 @@ The default of `2` is a balance: one false positive does not trip the breaker, b
 
 ## Configuration
 
-The breaker is currently configured when the state machine is built, not through YAML. To change the threshold, you change the code, not the config. A future release will expose this as a YAML setting.
+The breaker is currently configured when the state machine is built, not through YAML. To change the threshold, you change the code, not the config. No CLI flag or YAML key exposes it.
 
 ## Observability
 
@@ -46,9 +46,9 @@ The breaker has no dedicated counter. Use logs, traces, and the error and CSM se
 
 | Signal | Meaning |
 |---|---|
-| Logs | `pairing list empty` warnings appear before a trip |
+| Logs | `Circuit breaker: all providers exhausted`; `relay_end` has `stop_reason=AllProvidersExhausted` |
 | Tracing | a trip is a span event with the consecutive-error count |
 | `smartrouter_total_errored` | a tripped relay counts as an errored relay |
-| `smartrouter_csm_blocked_providers` | when this gauge equals the pool size, every node is excluded. This is the condition that trips the breaker |
+| `smartrouter_csm_blocked_providers` | diagnostic blocked-node count; not a dedicated breaker signal or a complete account of request-specific exclusions |
 
 See the [Metrics reference](../../reference/metrics.md#csm-state-store-sizes-diagnostics) for the CSM diagnostics gauges.

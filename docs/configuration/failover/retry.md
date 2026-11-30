@@ -35,8 +35,8 @@ The router decides archive routing once, before the first attempt, from the bloc
 | Overall budget | `--default-processing-timeout` (default `30s`) | Ends retries even if attempts remain. |
 | Per-attempt window | `--min-relay-timeout` floor, or `router-relay-timeout` header | When the window passes, the next node is tried in parallel, and the attempt in flight keeps running. See [Timeout](timeout.md). |
 
-The cap you control is `--set-relay-retry-limit`. The error-retry path stops after
-that many errors (default 3). The hardcoded `10` is only the ceiling that the
+The cap you control is `--set-relay-retry-limit`. The error-retry path stops when errors exceed
+that limit: with limit L, error L+1 ends the request (at most four error-driven attempts with the default 3, subject to the pool and overall budget). The hardcoded `10` is only the ceiling that the
 ticker/hedge path can reach. Most relays stop much sooner.
 
 ## Turning retries down or off
@@ -105,7 +105,7 @@ subscriptions, so a rate-limited node is not re-probed on a fixed schedule eithe
 
 ## Pinning to one node
 
-The `router-select-provider` header pins the request to a specific upstream. If that upstream fails, retry runs **on the rest of the pool**. Pinning does not turn off retry. See [Directives](../../api/directives.md).
+The `router-select-provider` header is strict by default: the selected node's answer, including an error, returns without retries or hedges. Set `router-select-provider-allow-retry: true` to allow another node after failure. Sticky sessions remain strict. See [Directives](../../api/directives.md).
 
 ## Observability
 
