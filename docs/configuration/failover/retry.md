@@ -30,7 +30,7 @@ The router decides archive routing once, before the first attempt, from the bloc
 
 | Limit | Value | Notes |
 |---|---|---|
-| Error-retry limit | `--set-relay-retry-limit` (default `3`) | Errors tolerated before the relay gives up. `0` turns retries off completely. This is the setting you tune. It also bounds a new subscription's failover: at most this many more upstreams after the first. |
+| Error-retry limit | `--set-relay-retry-limit` (default `3`) | Errors tolerated before the relay gives up. `0` turns retries off completely. This is the setting you tune. It also bounds a new subscription's failover: at most this many more upstreams after the first. An upstream whose connection pool in the router has no room is passed without using up a retry. |
 | Hard attempt ceiling | `10` | Hardcoded constant `MaximumNumberOfTickerRelayRetries`. It is an upper bound on *total* attempts, including ticker-driven [hedges](hedge.md). It is separate from the error-retry limit and is not available as a flag. |
 | Overall budget | `--default-processing-timeout` (default `30s`) | Ends retries even if attempts remain. |
 | Per-attempt window | `--min-relay-timeout` floor, or `router-relay-timeout` header | When the window passes, the next node is tried in parallel, and the attempt in flight keeps running. See [Timeout](timeout.md). |
@@ -43,7 +43,7 @@ ticker/hedge path can reach. Most relays stop much sooner.
 
 Retries are on by default and tolerate `--set-relay-retry-limit` errors (default 3). To change this, set the flag:
 
-- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A new WebSocket or gRPC subscription then tries one upstream, as before failover within a subscribe ([details](backup.md#websocket-and-grpc-subscriptions)).
+- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A new WebSocket or gRPC subscription then tries one upstream, as before failover within a subscribe, passing only upstreams whose connection pool in the router has no room ([details](backup.md#websocket-and-grpc-subscriptions)).
 - `--set-relay-retry-limit 5` - tolerate more errors before giving up.
 
 This is a global startup flag, not a per-relay control. No per-request header turns off retry for a single call.
