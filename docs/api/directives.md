@@ -249,8 +249,8 @@ Smart Router adds metadata to every response about how the relay was served. The
 | `Router-Retries` | Number of attempts after the first, retries and hedges alike, including a hedge still running when the reply was built. Absent when `0`. Always `0` for a write, which goes to several nodes at once by design. |
 | `Provider-Latest-Block` | Latest block the serving node reported. |
 | `router-fast-tx-participants` | On a write only: the nodes the router sent it to, in brackets and space-separated, e.g. `[node-a node-b]`. A single name means the write was not broadcast, for example because it was [pinned](#pin-to-a-specific-node). |
-| `Router-Write-Outcome` | On a GraphQL write only: `accepted`, `rejected`, `unknown` (it may have run) or `not_sent`. See [Writes](../interfaces/graphql.md#writes). |
-| `Router-Tx-Hash` | On a GraphQL write only: the transaction digest, when the router can compute it from the request. On `unknown`, look it up before signing again. |
+| `Router-Write-Outcome` | On a write: what became of it across the nodes it went to. On GraphQL: `accepted`, `rejected`, `unknown` (it may have run) or `not_sent`. On JSON-RPC and Tendermint RPC, only when no node accepted the write: `unknown`, `not_sent`, or `rejected` when the nodes refused it with `401`, `402` or `403`. A node's own JSON-RPC answer to the write, such as `nonce too low`, is passed on without it. Never on REST or gRPC. See [Writes](../interfaces/jsonrpc.md#writes) and [Writes](../interfaces/graphql.md#writes). |
+| `Router-Tx-Hash` | Next to `Router-Write-Outcome`: the transaction's hash, when the router can compute it from the request. It can for an EVM raw transaction (`eth_sendRawTransaction`), a Solana `sendTransaction` and a Sui transaction on GraphQL. On `unknown`, look it up before signing again. |
 | `Router-Guid` | Unique request id. Use it to find the request in logs and traces. |
 | `Router-Errored-Providers` | Nodes that errored on this request. |
 | `Router-Node-Errors-Providers` | Nodes that returned a node-level error. |

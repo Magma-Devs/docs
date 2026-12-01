@@ -16,14 +16,17 @@ to rotate to another node.
 !!! info "A node's error reaches your client unchanged"
     Smart Router is a transparent hop. When a node answers with an error, your client
     receives that **original** error: the same JSON-RPC / HTTP / gRPC error you would get
-    from the node directly. On gRPC only the status code and message pass. Router error
+    from the node directly. The router only removes secrets, such as an API key, from it.
+    On gRPC only the status code and message pass. Router error
     codes appear in the router's **logs** and in the
     [`smartrouter_errors_total`](metrics.md#classified-errors-smartrouter_errors_)
     metric. Use this page to read those logs and metrics. The router writes a reply
     itself only in a few cases: a request it refuses, a write whose outcome is unknown,
-    and a request no node answered. On JSON-RPC and Tendermint RPC, that last reply
-    carries the code as `router_error_code` and `router_error_name`. These pages list
-    the replies the router writes: [JSON-RPC](../interfaces/jsonrpc.md#replies-the-router-writes),
+    and a request no node answered. On a JSON-RPC or Tendermint RPC `POST`, the reply to
+    a read no node answered carries the code as `router_error_code` and
+    `router_error_name`. These pages list the replies the router writes:
+    [JSON-RPC](../interfaces/jsonrpc.md#replies-the-router-writes),
+    [REST](../interfaces/rest.md#replies-the-router-writes),
     [gRPC](../interfaces/grpc.md#replies-the-router-writes),
     [Tendermint RPC](../interfaces/tendermintrpc.md#replies-the-router-writes),
     [GraphQL](../interfaces/graphql.md#replies-the-router-writes).
