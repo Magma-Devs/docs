@@ -7,9 +7,10 @@ description: "How Smart Router serves Tendermint RPC (CometBFT): JSON-RPC over P
 
 A Tendermint RPC listener serves a Cosmos chain's CometBFT RPC in three forms: JSON-RPC
 over `POST`, URI-style `GET`, and WebSocket. The router reads a node's reply the same way
-as on [JSON-RPC](jsonrpc.md), plus one rule of its own. Cosmos Hub serves it on port
-`3362`. This page covers what the listener accepts, how the router reads a node's reply,
-how broadcasts and subscriptions work, and the replies the router writes itself.
+as on [JSON-RPC](jsonrpc.md), plus two rules of its own. The Cosmos Hub example config
+serves it on port `3362`. This page covers what the listener accepts, how the router
+reads a node's reply, how broadcasts and subscriptions work, and the replies the router
+writes itself.
 
 ## How the router serves a Tendermint RPC request
 
@@ -22,8 +23,9 @@ how broadcasts and subscriptions work, and the replies the router writes itself.
 | A method the chain's spec does not list | Sends it to a node anyway. If that node refuses it as unknown, the refusal is the answer and no other node is asked. |
 | A `GET` with a WebSocket upgrade, on any path | Opens a WebSocket. Requests on it are served like a `POST`, and subscriptions work. See [Subscriptions](#subscriptions). |
 | `GET /ws` or `GET /websocket` without an upgrade | `426 Upgrade Required` |
-| `GET` on the health path (default `/lava/health`) | The health answer |
-| `OPTIONS`, `DELETE` | `204`. No node is called. |
+| `GET` on the health path (default `/router/health`) | The health answer |
+| `OPTIONS` | `204`. No node is called. |
+| `DELETE`, `PUT`, `PATCH` | `405 Method Not Allowed`, with `Allow: GET, HEAD, POST`. No node is called. |
 
 You set the interface per listener with `api-interface: "tendermintrpc"` in the
 [config file](../configuration/config-file.md). Subscriptions need a `ws://` or `wss://`
@@ -64,43 +66,64 @@ The shape of a router error depends on the request:
   `Internal Error`, even though the `Content-Type` says JSON.
 - **`GET`:** `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}`
 
-`Error_GUID` matches the `Lava-Guid` header.
+`Error_GUID` is the request id. When the reply carries a `Router-Guid` header, it holds
+the same value.
 
 ## How the router reads a Tendermint RPC reply
 
 The router reads a reply as on JSON-RPC:
 
 - A reply with an `error` object is a node error. The router reads its `code` and
-  `message`, never its `data`.
+  `message`. It reads `data` only for `-32603`, where CometBFT puts the reason (see
+  below).
 - Any HTTP `5xx` is a node error, whatever the body. A `429` means the node is rate
   limited.
 - A reply that is not a JSON-RPC envelope, for example HTML, or a body with neither
   `result` nor `error`, is a broken reply, and the router asks another node.
 
-**One rule is Tendermint's own.** A reply whose `result.response.code` is not `0`, with
-a `log` that is not empty, is a node error, and the `log` is its message. In practice
-this is how `abci_query` reports an application error. A non-zero code with an empty
-`log` is an answer.
+**Two rules are Tendermint's own.**
 
-The router then matches the error the same way as on JSON-RPC: first the Cosmos rules,
+- A reply whose `result.response.code` is not `0`, with a `log` that is not empty, is a
+  node error. In practice this is how `abci_query` reports an application error. A
+  non-zero code with an empty `log` is an answer. The `log` is the application's own
+  text, so it never makes the node at fault or rate limited.
+- A `broadcast_tx_sync` whose `result.code` is not `0`, or a `broadcast_tx_commit` whose
+  `result.check_tx.code` is not `0`, is a refused broadcast and a node error. See
+  [Writes](#writes).
+
+The router then matches the error the same way as on JSON-RPC: first the chain's rules,
 then the general JSON-RPC rules.
 
-- **Cosmos rules:** `account sequence mismatch` is `CHAIN_INVALID_SEQUENCE` (3012),
-  `insufficient fee` is `CHAIN_INSUFFICIENT_FEE` (3013), and `account not found` is
-  `CHAIN_ACCOUNT_NOT_FOUND` (3107). None is retried or counts against the node.
+- **Cosmos rules**, on a Cosmos SDK chain: `account sequence mismatch` is
+  `CHAIN_INVALID_SEQUENCE` (3012), `insufficient fee` is `CHAIN_INSUFFICIENT_FEE` (3013),
+  and `account not found` is `CHAIN_ACCOUNT_NOT_FOUND` (3107). None is retried or counts
+  against the node.
+- **Refused broadcasts**, on every chain, are read by their code in the Cosmos SDK
+  codespace `sdk`: `32` is `CHAIN_INVALID_SEQUENCE` (3012), `19` is
+  `CHAIN_TX_ALREADY_KNOWN` (3007), `13` is `CHAIN_INSUFFICIENT_FEE` (3013), and so on.
+  Any other code, in any codespace, is `CHAIN_TX_REJECTED` (3014). None counts against
+  the node.
+- **CometBFT's internal errors**, on every chain: CometBFT answers most failures with
+  `-32603` `Internal error` and the reason in `data`, inside a `200` or under a `5xx`.
+  The router reads the reason. A pruned height (`height 5 is not available, lowest
+  height is 1000`) is `CHAIN_STATE_PRUNED` and is asked of another node. A transaction
+  already in the mempool (`tx already exists in cache`) is `CHAIN_TX_ALREADY_KNOWN`. A
+  full mempool, a transaction that is too large, a height above the chain's, an unknown
+  transaction and a `broadcast_tx_commit` that timed out waiting for its block have rows
+  too. None of these counts against the node. A request that is wrong on every node,
+  such as a height below 1 or a query that does not parse, is `USER_INVALID_PARAMS`, and
+  the first node's reply answers you. A `-32603` whose reason has no row is
+  `NODE_INTERNAL_ERROR`: retried, and counted against the node.
 - **General rules:** the error code, then the message, then the HTTP status. They are in
   the table under [How the router reads a JSON-RPC reply](jsonrpc.md#how-the-router-reads-a-json-rpc-reply),
   with what each one means for retries and for the node.
 
-There are no rules written for Tendermint messages. A reply about a pruned height, or a
-transaction already in the mempool, has no row of its own here. It is read by its
-JSON-RPC error code, so a `-32603` is `NODE_INTERNAL_ERROR`: retried, and counted
-against the node.
-
-**When every node fails**, you get one node's own reply: the first error that is not
-retried, or else the first node error. If every attempt failed with an HTTP error status,
-you get that node's status and body unchanged. The router writes its own reply only when
-no node answered.
+**When every node fails**, you get one node's own reply, picked by kind rather than by
+arrival: an error about your request first, then a node that cannot serve it, then a
+node fault, then a rate limit, then a node that refuses the router (`401`, `402`, `403`).
+Among replies of one kind you get the first. A reply under an HTTP error status comes
+back with its status and body unchanged. The router writes its own reply only when no
+node answered.
 
 ## Writes
 
@@ -111,21 +134,36 @@ interface (see [Writes on every interface](index.md#writes-on-every-interface)).
 
 - `broadcast_tx_sync` and `broadcast_tx_commit` wait longer than other requests: the
   router adds twice the chain's average block time to their timeout.
-- The first reply that is not a node error answers you.
-- If no node accepted the write and one of them may have received it, you get a `500`
-  whose error message contains `transaction status unclear`, in the error `555` shape
-  above. It tells you to check the chain before you send the transaction again.
+- The first reply that is not a node error answers you. A refused broadcast is a node
+  error, so another node's acceptance answers you even when the refusal arrived first.
 - A node error that arrives after another node accepted the write does not count against
   that node.
+- When every node refused the broadcast, you get a refusal as the node sent it, with
+  `router-identified-node-error: true`.
+- When no node accepted the write and one of them may have run it, you get a `200` with
+  the router's own error `-32096` `OUTCOME_UNKNOWN` and the header
+  `Router-Write-Outcome: unknown` (see [Replies the router writes](#replies-the-router-writes)).
+  A copy may have run when its node did not answer, or its connection broke after the
+  write went out. When no node answered with its own JSON-RPC reply, a `5xx`, a `429` or a
+  `200` that is not JSON-RPC counts too. Look the transaction up before you send it
+  again.
+- When no copy of the write left the router, you get a `200` with `-32093`
+  `NO_PROVIDER_ANSWER` (or `-32092` `NO_PROVIDERS`, `-32091` `PROVIDER_UNAVAILABLE`) and
+  `Router-Write-Outcome: not_sent`.
+- When every node refused the router itself (`401`, `402`, `403`), you get a node's reply
+  as it came, with `Router-Write-Outcome: rejected`.
+- Tendermint RPC has no transaction hash formula in the router, so these replies carry no
+  `Router-Tx-Hash`.
 
-!!! warning "A refused transaction can answer you"
-    A broadcast that the chain refuses still comes back as a normal reply. Its code is in
-    `result.code` (`broadcast_tx_sync`, `broadcast_tx_async`), or in `result.check_tx.code`
-    and `result.tx_result.code` (`broadcast_tx_commit`; `result.deliver_tx.code` on older
-    nodes). The router does not read these
-    codes, so the first refused reply can answer you even when another node accepted the
-    transaction. Read the code in the reply, and look the transaction hash up before you
-    sign a new one.
+!!! warning "Read the code in a reply"
+    The router reads a refusal only in `result.code` of `broadcast_tx_sync` and
+    `result.check_tx.code` of `broadcast_tx_commit`, and only outside a batch. Inside a
+    batch it does not know each element's method, so a refused broadcast there can answer
+    you. A `broadcast_tx_commit` whose `result.tx_result.code` (`result.deliver_tx.code` on
+    older nodes) is not `0` ran in a block and failed: that is an answer, the same from
+    every node. `broadcast_tx_async` answers before the node checks the transaction, so
+    its code is always `0`. Read the code in the reply, and look the transaction hash up
+    before you sign a new one.
 
 ## Subscriptions
 
@@ -145,9 +183,11 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
 - **When the node's connection drops**, the router reconnects to the same node and
   subscribes again with the same query, and you stay attached. It waits between tries,
   from 100 ms up to 30 seconds, for up to 10 tries. After 5 restores that each lasted
-  under 30 seconds, it gives up. Then the events stop: no message is sent and the
-  WebSocket stays open. An error the node sends on the subscription also ends it, with no
-  restore.
+  under 30 seconds, it gives up. When it gives up, or cannot reconnect or subscribe
+  again, it closes your WebSocket with close code `1013` (try again later). That also
+  ends your other subscriptions on it: reconnect and subscribe again. An error the node
+  sends on the subscription ends only that subscription, with no restore and no message,
+  and the WebSocket stays open.
 - **Over HTTP**, `subscribe` is not refused. It goes to one node like any read.
 - **Limits** are the same as on [JSON-RPC](jsonrpc.md#subscriptions): 10 subscribes and
   20 unsubscribes per minute per connection, and a client that falls 100 events behind is
@@ -158,12 +198,14 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
 | Case | Status | Body |
 | --- | --- | --- |
 | A request refused before any node is called | See [Requests the router answers itself](#requests-the-router-answers-itself) | |
-| No node answered, on `POST` | `502`, or `504` for a timeout | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"no answer from upstream: <cause>","data":{"guid":"<guid>","router_error_code":<code>,"router_error_name":"<name>"}}}` |
-| No node answered, on `GET` | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <cause>"}` |
-| A write whose outcome is unclear | `500` | The error `555` shape, with `transaction status unclear` in the reason |
+| No node answered a read, on `POST` | `502`, or `504` for a timeout | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"no answer from upstream: <cause>","data":{"guid":"<guid>","router_error_code":<code>,"router_error_name":"<name>"}}}`. On a timeout the message is `no answer from upstream within <timeout>`. |
+| No node answered a read, on `GET` | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <cause>"}` |
+| A write that no node accepted and that may have run | `200` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32096,"message":"Status unknown - this transaction may have been broadcast. Look up this transaction by the hash of your signed bytes before signing anything new.","data":{"guid":"<guid>","router_error":"OUTCOME_UNKNOWN","write_outcome":"unknown"}}}`, with `Router-Write-Outcome: unknown`. On a `GET` the `id` is `-1`. |
+| A write of which no copy left the router | `200` | The same shape with `-32093` `NO_PROVIDER_ANSWER` (or `-32092`, `-32091`), `write_outcome` `not_sent`, and `Router-Write-Outcome: not_sent` |
 | Over the WebSocket: a failed request | - | `{"Error_Received":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}` |
 
-A reply that is a node error carries the header `lava-identified-node-error: true`.
+`guid` is the request id the `Router-Guid` header carries. A reply that is a node error
+carries the header `router-identified-node-error: true`; the router's own replies do not.
 Secrets in a node's error reply are removed.
 
 ## Example requests and replies
@@ -193,8 +235,9 @@ curl -s 'http://127.0.0.1:3362/block?height=5'
 {"jsonrpc":"2.0","id":1,"result":{"block_id":{...},"block":{...}}}
 ```
 
-**A broadcast the chain refused.** It is a normal reply, so it can answer you. Read
-`result.code`.
+**A broadcast every node refused.** A refusal is a node error, so an acceptance from
+another node would have answered you. Here every node refused, so you get a refusal as
+the node sent it, with `router-identified-node-error: true`. Read `result.code`.
 
 ```bash
 curl -s http://127.0.0.1:3362 \
@@ -203,7 +246,7 @@ curl -s http://127.0.0.1:3362 \
 ```
 
 ```json
-{"jsonrpc":"2.0","id":4,"result":{"code":5,"log":"...","hash":"..."}}
+{"jsonrpc":"2.0","id":4,"result":{"code":5,"codespace":"sdk","log":"...","hash":"..."}}
 ```
 
 **A subscription.** Open a WebSocket on any path and subscribe to a query.
