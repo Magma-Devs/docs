@@ -15,17 +15,18 @@ sends itself.
 
 | What comes in | What the router does |
 | --- | --- |
-| A unary call to any service and method | Forwards your request bytes to a node on the same method path. The router does not decode the message. |
+| A unary call to any service and method | Forwards your request bytes unchanged to a node on the same method path. Bytes that are not a valid protobuf message are refused with `INVALID_ARGUMENT`, and no node is asked. |
 | A call to a method the chain's spec does not list | Forwards it anyway. If that node refuses it, for example with `UNIMPLEMENTED`, the refusal is the answer and no other node is asked. |
+| A method the chain's spec switches off | Refused with `UNIMPLEMENTED`, `The router does not serve this method`. No node is asked. |
 | A method the chain's spec marks as a write, for example `cosmos.tx.v1beta1.Service/BroadcastTx` | Sends it to several nodes at once. See [Writes](#writes). |
 | A server-streaming call to a method the chain's spec declares as a subscription | Opens a stream. See [Streaming](#streaming). |
-| Any other server-streaming call | Refused with `UNKNOWN`. See [Streaming](#streaming). |
-| A client-streaming call | The router reads only the first message and sends it as a unary call. |
+| Any other server-streaming call | Refused with `UNIMPLEMENTED`. See [Streaming](#streaming). |
+| A client-streaming or bidirectional-streaming call | Refused with `UNIMPLEMENTED`. See [Streaming](#streaming). |
 | Server reflection, for example `grpcurl list` | Answered by the router. See [Reflection and descriptors](#reflection-and-descriptors). |
 | `grpc.health.v1.Health` | Answered by the router. It never reaches a node. |
 | gRPC-Web | Served on the same port. |
-| A JSON request body (first byte `{` or `[`) | Converted to protobuf with the method's descriptor. The reply is protobuf. |
-| `GET` on the health path (default `/lava/health`) | `200 Healthy` or `503 Unhealthy` |
+| A JSON request body (first byte `{` or `[`) | Converted to protobuf with the method's descriptor. The reply is protobuf. JSON that the method's message cannot read is refused with `INVALID_ARGUMENT`. |
+| `GET` on the health path (default `/router/health`) | `200 Healthy` or `503 Unhealthy` |
 | `OPTIONS` | `204`, with the CORS headers |
 
 You set the interface per listener with `api-interface: "grpc"` in the
@@ -34,7 +35,7 @@ You set the interface per listener with `api-interface: "grpc"` in the
 - The listener speaks HTTP/2 without TLS. With `tls-enabled: true` it uses a
   self-signed certificate made at start. With grpcurl, use `-plaintext` without TLS, or
   `-insecure` with it.
-- A message can be up to 512 MB, in both directions.
+- The router accepts a message of up to 512 MB, from a client and from a node.
 - A node URL must start with `grpc://` or `grpcs://`.
 
 ## Reflection and descriptors
@@ -54,7 +55,7 @@ snapshot of one node, so `grpcurl list` and `grpcurl describe` work against the 
 
 - The list shows that node's services, not the spec's.
 - The node is the first one with a current snapshot, primary nodes before backups.
-- The snapshot is refreshed every 10 minutes.
+- A snapshot is refreshed once it is 10 minutes old.
 - Reflection is never forwarded to a node.
 - With `descriptor-source: file`, reflection works even when the node serves none.
 
@@ -75,7 +76,7 @@ Each gRPC node URL can carry a `grpc-config` block.
 
 - The router forwards only the headers the chain's spec declares for gRPC. For Cosmos
   Hub, that is `x-cosmos-block-height` and `grpc-metadata-x-cosmos-block-height`.
-- [Request headers](../api/directives.md) such as `lava-stickiness` are read by the
+- [Request headers](../api/directives.md) such as `router-stickiness` are read by the
   router and not forwarded.
 - The router adds the node URL's `auth-headers` and, when tracing is on, the trace
   headers.
@@ -99,16 +100,25 @@ block, and in the cache key. The header is forwarded to the node, and the node's
 
 ## How the router reads a gRPC reply
 
-Any status other than `OK` is a node error. The router does not read the reply body.
+Any status other than `OK` is a node error. To tell whether an `OK` reply is an error, the
+router reads the body of one method only, Cosmos `BroadcastTx`.
 
-So a Cosmos `BroadcastTx` reply whose `tx_response.code` is not `0` is not an error on
-gRPC: the status is `OK`, and it is an answer. On [REST](rest.md#how-the-router-reads-a-rest-reply)
-the same reply is a node error. See [Writes](#writes).
+A Cosmos `BroadcastTx` reply with status `OK`, a `tx_response.code` that is not `0` and
+no block height is the node refusing the transaction. The router reads it as a node error,
+as it does the same reply on [REST](rest.md#how-the-router-reads-a-rest-reply), and
+classifies it by its code: for example `32` is `CHAIN_INVALID_SEQUENCE` (3012) and `13` is
+`CHAIN_INSUFFICIENT_FEE` (3013). None is retried or counts against the node. See
+[Writes](#writes).
 
-On Cosmos chains, three message rules run first: `account sequence mismatch` is
+On Cosmos chains, three message rules run next: `account sequence mismatch` is
 `CHAIN_INVALID_SEQUENCE` (3012), `insufficient fee` is `CHAIN_INSUFFICIENT_FEE` (3013),
 and `account not found` is `CHAIN_ACCOUNT_NOT_FOUND` (3107). None is retried or counts
 against the node. So a `NOT_FOUND` that says `account not found` is not retried.
+
+On Sui, two statuses in a reply to `sui.rpc.v2.TransactionExecutionService/ExecuteTransaction`
+are read by Sui's own rules. `FAILED_PRECONDITION` is `CHAIN_DOUBLE_SPEND` (3015), which
+does not count against the node. `RESOURCE_EXHAUSTED` is `NODE_RATE_LIMITED` (2005), even
+without a retry delay.
 
 The general rules follow, and the first match decides. *Counts against the node* means
 the reply is evidence that the node is broken: the node is marked unhealthy and its
@@ -121,36 +131,49 @@ consecutive-failure count goes up (see [`--bench-after`](../reference/cli.md)).
 | `UNIMPLEMENTED` (12) | `NODE_UNIMPLEMENTED` (2008) | Yes \* | No |
 | `ABORTED` (10) | `NODE_ABORTED` (2019) | No | No |
 | A message with `too many requests`, `rate limit`, `ratelimit` or `enhance_your_calm` | `NODE_RATE_LIMITED` (2005) | Yes, and the node is held off | No |
+| `RESOURCE_EXHAUSTED` (8) with a retry delay (`grpc-retry-pushback-ms` or `retry-after`), whatever its message | `NODE_RATE_LIMITED` (2005) | Yes, and the node is held off for that delay | No |
 | `UNAVAILABLE` (14), sent by the node | `NODE_SERVICE_UNAVAILABLE` (2006) | Yes | Yes |
 | A message with `unimplemented`, `not implemented` or `service not found` | `NODE_UNIMPLEMENTED` (2008) | Yes | No |
-| A message that contains an HTTP status number | The same code as the HTTP rows on [JSON-RPC](jsonrpc.md#how-the-router-reads-a-json-rpc-reply), for example `500` is `NODE_INTERNAL_ERROR` (2003) and `404` is `NODE_ENDPOINT_NOT_FOUND` (2009) | As on JSON-RPC | As on JSON-RPC |
-| `RESOURCE_EXHAUSTED` (8) with a retry delay (`grpc-retry-pushback-ms` or `retry-after`) | `NODE_RATE_LIMITED` (2005) | Yes, and the node is held off for that delay | No |
-| Any other status, for example `PERMISSION_DENIED` (7), `UNAUTHENTICATED` (16), `INTERNAL` (13) | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
+| A reply that was not gRPC, for example a gateway's HTTP error page, with an HTTP status | The same code as the HTTP rows on [JSON-RPC](jsonrpc.md#how-the-router-reads-a-json-rpc-reply), for example `500` is `NODE_INTERNAL_ERROR` (2003) | As on JSON-RPC | As on JSON-RPC |
+| `INTERNAL` (13) saying the node could not decode the request, for example `grpc: failed to unmarshal the received message` | `USER_INVALID_REQUEST` (4002) | No | No |
+| `INTERNAL` (13), `DATA_LOSS` (15) | `NODE_INTERNAL_ERROR` (2003) | Yes | Yes |
+| `DEADLINE_EXCEEDED` (4), sent by the node before the router's deadline | `NODE_GATEWAY_TIMEOUT` (2014) | Yes | Yes |
+| `CANCELED` (1), sent by the node before the router's deadline | `NODE_SERVER_ERROR` (2004) | Yes | Yes |
+| Any other status, for example `PERMISSION_DENIED` (7), `UNAUTHENTICATED` (16), or `RESOURCE_EXHAUSTED` (8) without a retry delay | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
 
 \* Retried on another node, except for a method the spec does not list: then the first
 refusal is the answer.
 
-The HTTP numbers are matched anywhere in the message: `401`, `404`, `405`, `413`, `429`,
-`500` to `504`, `520` to `527`, and `530`.
+For a reply that was not gRPC, the HTTP status is read only from the text gRPC writes for
+it, `unexpected HTTP status code received from server: 500 (Internal Server Error)`. A
+number elsewhere in a node's message is not read as a status. gRPC also gives such a reply
+a status code, so a row above can decide first: a `404` arrives as `UNIMPLEMENTED`, and a
+`502`, `503` or `504` as `UNAVAILABLE`. The HTTP statuses read are `401`, `404`, `405`,
+`413`, `429`, `500` to `504`, `520` to `527`, and `530`.
 
 **When the node never answered**, the router reads the failure itself. All of these are
 retried and count against the node.
 
 | Failure | Code |
 | --- | --- |
-| The router's own deadline passed, including a `DEADLINE_EXCEEDED` that echoes it | `PROTOCOL_CONTEXT_DEADLINE` (1007) |
+| The router's own deadline passed, including a `DEADLINE_EXCEEDED` or `CANCELED` from the node that echoes it | `PROTOCOL_CONTEXT_DEADLINE` (1007) |
 | Connection refused | `PROTOCOL_CONNECTION_REFUSED` (1002) |
 | The node's name does not resolve | `PROTOCOL_DNS_FAILURE` (1003) |
 | Network or host unreachable | `PROTOCOL_NETWORK_UNREACHABLE` (1009) |
 | Any other failure to reach the node, for example a failed TLS handshake | `PROTOCOL_PROVIDER_UNAVAILABLE` (1012) |
+| The connection broke after the call went out and before the node's status came back | `PROTOCOL_CONNECTION_RESET` (1005) or `PROTOCOL_CONNECTION_CLOSED` (1006) |
 
 A call the router cancelled itself, for example because you went away or another node
-answered first, does not count against the node. A `DEADLINE_EXCEEDED` the node sends
-before the router's deadline is the node's own error, and falls in the last row of the
-first table.
+answered first, does not count against the node. Nor does a call that ended at the
+deadline you set. A `DEADLINE_EXCEEDED` or `CANCELED` the node sends before the router's
+deadline is the node's own error, in the first table.
 
-**When every node fails**, you get one node's own status: the first error that is not
-retried, or else the first node error.
+**When every node fails**, you get one node's own status, picked by kind: an error about
+your request (one that is not retried) first, then a node that does not hold the data or
+serve the method, then a node fault or an unknown status, then a rate limit, and last a
+node that refuses the router's credentials. Among equals, the first to arrive wins. When
+no node answered at all, the router answers itself (see
+[Replies the router writes](#replies-the-router-writes)).
 
 ## Writes
 
@@ -158,18 +181,20 @@ A write is a method the chain's spec puts in the write category. On Cosmos Hub t
 `cosmos.tx.v1beta1.Service/BroadcastTx`. It is sent to several nodes at once, as on
 every interface (see [Writes on every interface](index.md#writes-on-every-interface)).
 
-- The first `OK` reply answers you.
+- The first reply that accepts the write answers you. A `BroadcastTx` reply that refuses
+  the transaction is a node error, not an acceptance.
 - If no node accepted the write and one of them may have received it, you get `UNKNOWN`
   with a message that contains `transaction status unclear`.
 - A node error that arrives after another node accepted the write does not count against
   that node.
 
-!!! warning "On gRPC, a refused transaction can answer you"
+!!! note "A refused transaction arrives with status OK"
     A Cosmos node that refuses a transaction at its first check still replies `OK`, with
-    a `tx_response.code` that is not `0`. The router does not read that code, so the
-    first such reply can answer you even when another node accepted the transaction.
-    Read `tx_response.code` in the reply, and look the transaction hash up before you
-    sign a new one.
+    a `tx_response.code` that is not `0`. The router reads that code and waits for the
+    other nodes, so a node that accepts the transaction answers you. When every node
+    refuses it, you get one of the refusals unchanged, with status `OK`. Read
+    `tx_response.code` in the reply, and look the transaction hash up before you sign a
+    new one.
 
 ## Streaming
 
@@ -178,18 +203,26 @@ a subscription. Cosmos Hub declares none, so it has no streaming. Sui's spec dec
 three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` and
 `SubscribeTransactions`.
 
-- **Other server-streaming calls** are refused with `UNKNOWN`. The router tries other
-  nodes up to its retry limit, and the nodes are not marked unhealthy. Two kinds of call
-  are not caught and go out as a unary call instead: a method the spec does not list,
-  and a call whose descriptor the router has not loaded yet.
+- **Calls the router does not serve** are refused with `UNIMPLEMENTED` and the message
+  `The router does not serve this gRPC call type: it serves single-reply calls, and the server streams the chain spec names as subscriptions`.
+  These are a server-streaming call to any other method, a client-streaming call and a
+  bidirectional-streaming call. When the router holds the method's descriptor, it refuses
+  the call before any node is asked. When it does not, the call goes out as a unary call,
+  and is refused the same way once the node sends a second reply or none, or once you send
+  a second message. Such a call is not retried, and no node is marked unhealthy.
 - **Shared.** Clients that call the same method with the same request bytes share one
   stream on the node. Each client gets its own subscription id, in the response header
-  `x-lava-grpc-sub-id`. The node's stream closes when the last client leaves.
+  `x-router-grpc-sub-id`. The node's stream closes when the last client leaves.
 - **Messages.** The router decodes each message from the node with the method's
-  descriptor and encodes it again for each client. A message carries no metadata.
-- **Starting.** If the stream cannot start, for example because no node or no descriptor
-  is available, you get `UNKNOWN` with `failed to start gRPC subscription`. The router
-  does not try another node.
+  descriptor and encodes it again before it sends it to its clients. A message carries no
+  metadata.
+- **Starting.** If the stream cannot start on a node, the router tries the next node, up
+  to its retry limit (`--set-relay-retry-limit`), unless every node would refuse the
+  request the same way. If no node starts it, you get `UNAVAILABLE`,
+  `subscription could not be started`. A request the method's input message cannot read
+  gets `INVALID_ARGUMENT`, a method the node does not describe as server-streaming gets
+  `UNIMPLEMENTED`, and a subscription limit gets `RESOURCE_EXHAUSTED`. The request id is
+  in the `router-guid` trailer.
 
 | What happens on the node's side | What your stream gets |
 | --- | --- |
@@ -197,7 +230,7 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 | The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status and message |
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
-| You fall 100 messages behind | It ends with `UNAVAILABLE` |
+| You fall 100 messages behind | It ends with `UNAVAILABLE`, `subscription ended: the client did not keep up with its pushes` |
 | The router shuts down | It ends with `UNAVAILABLE`, `router is shutting down` |
 
 ## Replies the router writes
@@ -206,12 +239,20 @@ When the router speaks for itself, you get one of these statuses.
 
 | Status | When |
 | --- | --- |
-| `UNKNOWN` (2), message `Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}` | A request refused before any node is called, no node answered, a refused streaming call, a write whose outcome is unclear, or a failed cross-validation. Any router headers, for example the cross-validation ones, come as trailers. |
-| `UNKNOWN` (2), message starting with `failed to start gRPC subscription` | A stream could not start |
-| `UNAVAILABLE` (14) | The method name could not be read, or the router gave up a stream |
+| `INVALID_ARGUMENT` (3), with one fixed sentence | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
+| `UNIMPLEMENTED` (12), `The router does not serve this method` | The chain's spec switches the method off |
+| `UNIMPLEMENTED` (12), `The router does not serve this gRPC call type: ...` | A call the router does not serve. See [Streaming](#streaming). |
+| `UNAVAILABLE` (14), `no provider answered the request` | No node answered: none could be reached, or each connection broke before the node's status came back |
+| `DEADLINE_EXCEEDED` (4), message starting with `no provider answered within` | No node answered, and an attempt timed out |
+| `UNKNOWN` (2), message `Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}` | Any other failure, for example a request refused before any node is called (such as a header value gRPC cannot send), a write whose outcome is unclear, or a failed cross-validation. Any router headers, for example the cross-validation ones, come as trailers. |
+| `INTERNAL` (13), `the router failed to handle the request` | The router failed while it handled the call. The details are in the router's log, under the request id. |
+| `UNAVAILABLE` (14), `unable to get method name` | The method name could not be read |
+| `UNAVAILABLE`, `INVALID_ARGUMENT`, `UNIMPLEMENTED` or `RESOURCE_EXHAUSTED` | A stream could not start, or the router gave up a stream. See [Streaming](#streaming). |
 | `CANCELED`, `DEADLINE_EXCEEDED` | You cancelled a stream, or its deadline passed |
 
-`Error_GUID` matches the `Lava-Guid` header.
+The `INVALID_ARGUMENT`, `UNIMPLEMENTED`, no-answer and `INTERNAL` replies, and a stream
+that could not start, carry the request id in the `router-guid` trailer. `Error_GUID`
+matches the `Router-Guid` header.
 
 A node's error reaches you with its status code and message only. Its status details and
 trailers are dropped, and secrets in the message are removed.
@@ -257,11 +298,17 @@ grpcurl -plaintext -H 'x-cosmos-block-height: 1000000' \
 {"balance": {"denom": "uatom", "amount": "..."}}
 ```
 
-**A request the router refuses.** A router refusal arrives as `UNKNOWN`, with the
-reason inside the message.
+**A request the router refuses.** The request names a node that the router does not
+have. The router refuses it with `INVALID_ARGUMENT` and one fixed sentence, and no node is
+asked.
+
+```bash
+grpcurl -plaintext -H 'router-select-provider: no-such-node' \
+  127.0.0.1:3361 cosmos.base.tendermint.v1beta1.Service/GetLatestBlock
+```
 
 ```text
 ERROR:
-  Code: Unknown
-  Message: Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}
+  Code: InvalidArgument
+  Message: Selected provider is not configured
 ```
