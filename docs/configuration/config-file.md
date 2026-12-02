@@ -109,6 +109,19 @@ direct-rpc:
       - url: "wss://ethereum-rpc.publicnode.com"
 ```
 
+A node that serves add-ons lists them on its `http(s)://` URL. Its `wss://` URL takes only subscriptions and needs no `addons` (the one exception is under [How `addons` apply](#how-addons-apply)):
+
+```yaml
+direct-rpc:
+  - name: "eth-own-node"
+    chain-id: "ETH1"
+    api-interface: "jsonrpc"
+    node-urls:
+      - url: "https://eth-node.example.com"
+        addons: ["debug", "archive"]  # debug_* methods and old blocks, plus everything else
+      - url: "wss://eth-node.example.com"  # subscriptions only, so no addons
+```
+
 ### `node-urls[]` - per-URL options
 
 | Field | Description |
@@ -134,6 +147,13 @@ direct-rpc:
             x-api-key: "${RPC_KEY_ETH}"
       - url: "wss://your-eth-provider.example.com/websocket"
 ```
+
+#### How `addons` apply
+
+Each URL's `addons` cover that URL only. A request for an add-on method, or a read of a block old enough to need `archive`, goes to an `http(s)://` URL that lists it. [Methods only a backup serves](failover/backup.md#methods-only-a-backup-serves) explains what happens when no URL does. A `ws(s)://` URL carries only subscriptions, and the router can send a subscription to any `ws(s)://` URL of the chain and interface whatever its `addons`, so it needs none. The exception is a node that serves only an add-on, set with `standalone-addons` (for example an EVM node for Acala's `evm` add-on): give its `ws(s)://` URL the same `addons` and `standalone-addons: true`. Otherwise the router checks that URL against the base collection, which the node does not serve, and refuses it. An add-on's own subscriptions, such as `debug_subscribe` on ETC, can also go to any `ws(s)://` URL of the chain and interface, so each of those URLs has to answer them.
+
+!!! warning "Routers before v1.6.5"
+    Before v1.6.5, a URL that listed an extension such as `archive`, alone or with an add-on as in `["debug", "archive"]`, could take its whole `direct-rpc` entry out at startup, with `not all requirements supported in chainRouter` or `no chain proxy supporting requested extensions`. `smartrouter health` reported the first as `create chain router: …`. From v1.6.5 each URL is checked on its own, and the config works as written.
 
 ### `accept-encoding` - compressed upstream replies
 
