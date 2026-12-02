@@ -71,6 +71,16 @@ curl -X POST http://127.0.0.1:3360 \
 
 A session's choice lasts about two router epochs (30 minutes at the default `--epoch-duration`). After that, the next request picks a node again.
 
+### A method the session's node has no URL for
+
+A node URL can be restricted to some methods with [`methods`](config-file.md#methods-restricting-a-url-to-some-methods). When a session's node has no URL for a request's method, the request cannot go to that node:
+
+1. The request is served by a node that has a URL for the method, picked for that request alone by the normal selection rules. A write goes to that one node, not to every node. If that node fails, the request is not retried on another one.
+2. The session keeps its node for the methods that node serves. A filter created on it is still read on it.
+3. Nothing is kept for the other node. Two such requests can be answered by different nodes, so a head read and the fetch that follows it may not agree when the session's node has no URL for either method. When two methods must agree, give the session's node a URL for both.
+
+This holds with and without `--shared-state`.
+
 ## When to use it
 
 | Scenario | Sticky session? |
@@ -94,9 +104,9 @@ If either is missing, each replica keeps its own private table. The header still
 
 ## What happens when the session cannot be honoured
 
-The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer.
+The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer. The one exception is set by configuration: a request for a method the session's node has no URL for (see [above](#a-method-the-sessions-node-has-no-url-for)).
 
-A request fails if the session's node cannot serve it, or if the cache backend that holds the session's choice is unreachable.
+A request fails if the session's node cannot serve it (it is busy, or behind the block the request needs), or if the cache backend that holds the session's choice is unreachable. A node taken out of rotation by health checks is replaced: within one replica, the session moves to a new node. With `--shared-state`, requests fail until the node is back or the session's choice expires.
 
 !!! info "Requests without the header are never affected"
     This applies only to traffic that carries `router-stickiness`. All other traffic is served as usual.
@@ -105,7 +115,7 @@ A request fails if the session's node cannot serve it, or if the cache backend t
 
 | Directive | Behaviour |
 |---|---|
-| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. With `router-select-provider-allow-retry: true`, a named node that has no URL for the request's method is passed over, and the session decides as it would without the header. |
 | [Cross-validation](failover/cross-validation.md) | Wins. Cross-validation needs several nodes, so it cannot be pinned to one. |
 | [`router-extension`](../api/directives.md#override-the-extension) | A session id used for both plain and `archive` calls gets a separate node for each. |
 | [Retry](failover/retry.md) | A retry after a real error goes to a different node on purpose. |

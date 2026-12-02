@@ -81,7 +81,7 @@ If the node is unreachable, the request then fails with an error instead of retu
     A write, such as `eth_sendRawTransaction`, is normally sent to every node at once, so one
     node dropping the transaction does not lose it. A pin means "only this node" for reads and
     writes alike: a write that carries `router-select-provider` (or [`router-stickiness`](#keep-a-session-on-one-node))
-    is sent to the pinned node only and gives up that broadcast. The reply's
+    is sent to one node only and gives up that broadcast. The reply's
     [`router-fast-tx-participants`](#response-headers) header names the nodes that received the write.
     To keep the broadcast, send writes without a pin.
 
@@ -108,7 +108,9 @@ curl -X POST http://127.0.0.1:3360 \
   -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
 ```
 
-To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node cannot serve a request, the request fails. No other node serves it. A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)). See [Sticky sessions](../configuration/sticky-sessions.md) for the full behaviour and limits.
+To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node cannot serve a request, the request fails. No other node serves it. A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)).
+
+One case is decided by configuration: a request for a method the chosen node has no URL for (a node URL [`methods`](../configuration/config-file.md#methods-restricting-a-url-to-some-methods) list) is served by another node, picked for that request alone, and the session keeps its node. See [Sticky sessions](../configuration/sticky-sessions.md) for the full behaviour and limits.
 
 ## Force a cache refresh
 
