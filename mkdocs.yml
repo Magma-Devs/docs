@@ -193,6 +193,7 @@ nav:
   - Supported chains:
       - reference/chains/index.md
       - Chain specs: reference/chains/specs.md
+      - TRON: reference/chains/tron.md
       - Examples:
           - reference/chains/examples/index.md
           - Ethereum: reference/chains/ethereum.md
