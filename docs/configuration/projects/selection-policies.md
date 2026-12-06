@@ -15,10 +15,10 @@ Smart Router sends every relay through a QoS-weighted selector. The selector sco
     - **Latency** - recent observed response times.
     - **Sync** - how close the node is to the chain head.
     - **Availability** - recent error and timeout rates.
-4. The active strategy adjusts those weights (see below).
+4. The active strategy reshapes the latency and sync scores before weighting them (see below).
 5. The selector makes a weighted-random pick. A configurable minimum-selection floor keeps every healthy node in rotation.
 
-Source: [`protocol/provideroptimizer/provider_optimizer.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/provider_optimizer.go), [`weighted_selector.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/weighted_selector.go).
+Source: [`protocol/provideroptimizer/provider_optimizer.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/provider_optimizer.go), [`upstream_selector.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/upstream_selector.go).
 
 ## Strategies
 
@@ -29,7 +29,7 @@ Source: [`protocol/provideroptimizer/provider_optimizer.go`](https://github.com/
 | `sync-freshness` | node closest to chain head | indexers, mempool watchers |
 | `accuracy` | higher accuracy at higher cost; diversifies node selection (like `distributed`; no direct link to cross-validation) | financial / critical reads |
 | `distributed` | spread across nodes | avoiding hot spots, fairness |
-| `cost` | cheapest per compute unit | high-volume non-critical traffic |
+| `cost` | leaves scores unchanged; suppresses stateful broadcast | use only when that write-routing tradeoff is intended |
 | `privacy` | pins to a single provider per stream *(not fully implemented)* | minimising correlation across calls |
 
 ## Configuring it
@@ -49,7 +49,7 @@ weights. See the [CLI reference](../../reference/cli.md#rpc-node-selection-qos).
 
 ## Per-request override
 
-To send a single request to a specific node, set the `lava-select-provider` header. The optimizer is skipped for that request, but failover policies still apply. See [Directives](../../api/directives.md).
+To send a single request to a specific node, set the `router-select-provider` header. The optimizer is skipped. The pin is strict by default: no retry or hedge switches nodes. Set `router-select-provider-allow-retry: true` to opt into failover. See [Directives](../../api/directives.md).
 
 ## Related
 
