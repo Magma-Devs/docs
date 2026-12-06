@@ -167,7 +167,7 @@ router-providers-block: my-eth-upstream-3,my-eth-upstream-4
 | `router-select-provider` | Pin one named node for this request (the [pin](#pin-to-a-specific-node) header). The cache is neither read nor written. |
 | `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. The cache is not read, so an answer an excluded node gave earlier is never returned from it. |
 
-You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. The router never falls back to a node you excluded.
+You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. A request for an extension such as `archive` is the exception: when the list covers every node with the extension, an ordinary node serves it without the extension, as in [Override the extension](#override-the-extension). The router never falls back to a node you excluded.
 
 **When to use:** to avoid a node you have seen misbehave, or to force a comparison against a specific one. Failover still applies across the nodes that remain eligible.
 
@@ -179,7 +179,7 @@ router-extension: archive
 
 This header forces a request onto an extension (e.g. `archive`). Without it, the router infers the extension from the requested block. The value is case-insensitive. Only nodes whose config declares the matching add-on are eligible. See the per-chain [Upstream capabilities](../reference/chains/ethereum.md#upstream-capabilities).
 
-If **no** node on the router declares the add-on, the router does not refuse the request. An ordinary node serves it without the extension, and the response carries `Router-Extension-Unavailable` naming what was dropped. Treat such an answer as coming from a node without the extension. For `archive`, a historical query may come back incomplete or empty. The router also logs a warning once per extension, so the operator can add a node that supports it.
+If **no** node on the router can take the request with the add-on, the router does not refuse the request. That is the case when no node declares it, when the nodes that declare it failed their check or were unreachable at startup, or when [`router-providers-block`](#steer-node-selection) excludes them. An ordinary node serves it without the extension, and the response carries `Router-Extension-Unavailable` naming what was dropped. Treat such an answer as coming from a node without the extension. For `archive`, a historical query may come back incomplete or empty. The router also logs a warning once per extension, so the operator can add a node that supports it.
 
 **When to use:** a historical query the router would otherwise route to a non-archive node.
 
