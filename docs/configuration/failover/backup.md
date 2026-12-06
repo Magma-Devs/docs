@@ -74,7 +74,7 @@ t = 2 × W   primary 3   (quiet, keeps running)
 t = 3 × W   backup 1    answers
 ```
 
-For `N` primaries and a window `W`, a backup answers about `N × W` after the start, **if that is still inside the request's budget**. `W` depends on the method and on `--min-relay-timeout` (see [Timeout](timeout.md#the-two-timeouts)). A method under 50 CU has a budget of `--default-processing-timeout`, `30s` by default. For `eth_getBalance` (20 CU) and three quiet primaries:
+For `N` primaries and a window `W`, a backup answers about `N × W` after the start, **if that is still inside the request's budget**. `W` depends on the method and on `--min-relay-timeout` (see [Timeout](timeout.md#the-two-timeouts)). A method under 50 CU that is not hanging or stateful has a budget of `--default-processing-timeout`, `30s` by default. For `eth_getBalance` (20 CU) and three quiet primaries:
 
 | Install | `--min-relay-timeout` | `W` | What the caller gets |
 |---|---|---|---|

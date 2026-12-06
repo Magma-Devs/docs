@@ -25,7 +25,7 @@ your cluster, or for help with one you already run, [talk to us](https://magmade
 
 Magma Devs deploys the router with its Helm chart. The chart passes `--min-relay-timeout=10s` to
 every router, not the router's own `1s` default. Set it with `miscellaneous.routers.minRelayTimeout`,
-or per chain with `minRelayTimeout` on a `routers[]` entry. For a method under 50 CU, the `10s`
-window and the `30s` budget mean three or more quiet primaries use up the budget before any
-backup is asked. See
+or per chain with `minRelayTimeout` on a `routers[]` entry. For a method under 50 CU that is not
+hanging or stateful, the `10s` window and the `30s` budget mean three or more quiet primaries use
+up the budget before any backup is asked. See
 [Quiet nodes](../configuration/failover/backup.md#quiet-nodes-the-window-and-the-budget).
