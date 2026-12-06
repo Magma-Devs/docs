@@ -56,4 +56,6 @@ The hedge interval is the per-attempt window: a method-specific `timeout_ms`, or
 | `smartrouter_hedge_attempts` | histogram of hedge relays per request (buckets 1…10) |
 | Tracing | each hedged attempt is a parallel span under the same parent |
 
+On the response, a hedge sets `router-hedge-triggered: true`, and the attempt that lost the race still counts in `Router-Retries` and is named in `Router-Provider-Address`, even though the router cancelled it once the winner answered. See [Response headers](../../api/directives.md#response-headers).
+
 See the [Metrics reference](../../reference/metrics.md#hedging) for labels and types.

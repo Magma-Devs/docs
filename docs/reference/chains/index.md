@@ -15,7 +15,7 @@ If you are new here, read [Chain specs](specs.md) first. It explains what a spec
 how the router loads it. Then see [Examples](examples/index.md) for ready-to-run configs
 and per-chain walkthroughs: [Ethereum](ethereum.md), [Solana](solana.md),
 [Bitcoin](bitcoin.md), [Hyperliquid](hyperliquid.md), [Cosmos](cosmos.md), and
-[Aptos](aptos.md).
+[Aptos](aptos.md). [TRON](tron.md) explains its two HTTP APIs and the `solidity` add-on.
 
 ## Browse chains
 
