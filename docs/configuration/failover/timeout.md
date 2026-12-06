@@ -19,6 +19,10 @@ If both are set:
 - The **overall** timeout caps the whole relay, including all retries and hedges. When it fires, the client gets the most useful result available (the best partial response, or a timeout error). It is never shorter than the per-attempt window.
 - The **per-attempt window** is how long a node is expected to take. When it passes with no answer, Smart Router sends the same request to another node. This is a [hedge](hedge.md). The first attempt is **not** cancelled. It keeps running, and whichever attempt answers first wins. The window is the more important setting for tuning tail latency.
 
+A method's window is its compute units × `100ms`, raised to the `--min-relay-timeout` floor. With the `1s` floor, `eth_blockNumber` (10 CU) gets `1s` and `eth_call` (20 CU) gets `2s`. A method whose chain spec sets its own timeout uses that timeout instead, and a hanging call adds twice the chain's block time.
+
+The [Helm chart](../../deployment/kubernetes.md#the-helm-chart) sets the floor to `10s`, so on a chart install a method up to 100 CU gets a `10s` window, unless its chain spec sets its own timeout or it is a hanging call.
+
 ## What happens when the window passes
 
 The window starts the next attempt. It does not end the current one. An attempt ends only when the request ends: a node answers, the [retry policy](retry.md) stops, or the overall budget runs out.
