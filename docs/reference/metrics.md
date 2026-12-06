@@ -236,16 +236,19 @@ and split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `rpc_endpoint_total_relays_serviced` | Counter | `spec`, `apiInterface`, `endpoint_id`, `function` | Relays successfully served by this endpoint. |
+| `rpc_endpoint_total_relays_serviced` | Counter | `spec`, `apiInterface`, `endpoint_id`, `function` | Relays this endpoint answered, an answer carrying a node error included. |
 | `rpc_endpoint_total_errored` | Counter | `spec`, `apiInterface`, `endpoint_id`, `function` | Errored relays for this endpoint. |
 | `rpc_endpoint_requests_in_flight` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `function` | Relays currently in flight to this endpoint. |
 | `rpc_endpoint_end_to_end_latency_milliseconds` | Histogram | `spec`, `apiInterface`, `endpoint_id`, `function` | End-to-end latency per function for this endpoint. |
 | `rpc_endpoint_overall_health_breakdown` | Gauge | `spec`, `apiInterface` | Aggregate health per chain/interface. |
 | `rpc_endpoint_selection_score` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `score_type` | Selection scores by `score_type` (availability / latency / sync / stake / composite). |
 | `rpc_endpoint_latest_block` | Gauge | `spec`, `apiInterface`, `endpoint_id` | Latest block reported by the endpoint. |
-| `rpc_endpoint_url_latest_block` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `url`, `internal_path` | Latest block one node url of a provider answered with, one series per (provider, url). Written on every answered poll, the same block again included, and by served relays. `url` is a fingerprint, not the url — see [Telling a stuck url from a down one](#telling-a-stuck-url-from-a-down-one). |
-| `rpc_endpoint_url_answered_until_seconds` | Gauge | as `rpc_endpoint_url_latest_block` | Unix time until which the url counts as answering: its last answer plus max(2m, 2 × the chain's poll interval). Past it, the url has stopped answering. |
-| `rpc_endpoint_url_relays_serviced_total` | Counter | as `rpc_endpoint_url_latest_block` | Relays one node url of a provider served successfully — the per-url counterpart of `rpc_endpoint_total_relays_serviced`. |
+| `rpc_endpoint_url_latest_block` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `url`, `internal_path` | Latest block one node url of a provider answered with, one series per (provider, url). Written on every answered poll, the same block again included, and by a served relay whose answer reports the chain's head, such as `eth_blockNumber`. `url` is a fingerprint, not the url: see [Telling a stuck url from a down one](#telling-a-stuck-url-from-a-down-one). |
+| `rpc_endpoint_url_answered_until_seconds` | Gauge | as `rpc_endpoint_url_latest_block` | Unix time until which the url counts as answering: its last answer, a poll or a relay, plus max(2m, 6 × the interval its tracker polls at). Past it, the url has stopped answering. |
+| `rpc_endpoint_url_relays_serviced_total` | Counter | as `rpc_endpoint_url_latest_block` | Relays one node url of a provider answered, an answer carrying a node error included; the per-url counterpart of `rpc_endpoint_total_relays_serviced`. |
+| `rpc_endpoint_url_block_tracking` | Gauge | as `rpc_endpoint_url_latest_block` | `1` = the router tracks the url's head; `0` = not tracked by design (the url serves only add-on collections, and none of them declares a way to read the head). A url at `0` is not polled for its block, so its health is known only from the relays it serves. |
+| `rpc_endpoint_url_out_of_rotation` | Gauge | as `rpc_endpoint_url_latest_block`, plus `reason` | `1` while the url is out of rotation, with why: `unreachable` (requests got no answer), `node-error` (the node answered with its own failure), `head-stalled` (it answers, but its block stopped moving while another url moved on). The series exists only while the url is out. |
+| `rpc_endpoint_url_out_of_rotation_exits_total` | Counter | as `rpc_endpoint_url_out_of_rotation` | Times the url went from in rotation to out, under the reason that took it out. Counts a hold shorter than a scrape too. |
 | `rpc_endpoint_fetch_latest_fails` | Counter | `spec`, `apiInterface`, `endpoint_id` | Latest-block fetch failures. An **event** counter, not a request counter. |
 | `rpc_endpoint_fetch_block_fails` | Counter | `spec`, `apiInterface`, `endpoint_id` | Failed specific-block fetches. |
 | `rpc_endpoint_fetch_latest_success` | Counter | `spec`, `apiInterface`, `endpoint_id` | New-block **detections** by the chain tracker, not successful requests. |
@@ -278,7 +281,7 @@ Keep two things in mind when you read the chain-tracker counters:
 
 #### Telling a stuck url from a down one
 
-A provider can have several node urls — a REST chain with `/v2` and `/v3` paths, or a
+A provider can have several node urls: a REST chain with `/v2` and `/v3` paths, or a
 primary and a fallback node. Every url of the provider writes `rpc_endpoint_latest_block`,
 so while one url keeps climbing, that series keeps moving and cannot show another url that
 has frozen. The `rpc_endpoint_url_*` series are kept per url for that:
@@ -295,7 +298,7 @@ Compare `answered_until` with the time the sample was scraped, `timestamp(...)`,
 ```promql
 # urls that kept answering for 5m with the same block
 (changes(rpc_endpoint_url_latest_block[5m]) == 0)
-  and on (spec, apiInterface, endpoint_id, url, internal_path)
+  and
 (rpc_endpoint_url_answered_until_seconds > timestamp(rpc_endpoint_url_answered_until_seconds))
 ```
 
@@ -306,12 +309,13 @@ Labels:
 
 - `url` is the first 8 hex digits of the node url's sha256, and nothing of the url itself, since
   a node url can carry an api key anywhere in it. To find which configured url a fingerprint
-  names, hash each candidate: `printf '%s' 'https://node.example/key' | sha256sum | cut -c1-8` (`shasum -a 256` on macOS).
-  On a router run with `--debug-address`, `GET /debug/endpoint-state` also shows it as
-  `URLFingerprint` beside each endpoint.
+  names, hash each candidate as the router dials it: `printf '%s' 'https://node.example/key' | sha256sum | cut -c1-8` (`shasum -a 256` on macOS).
+  When the series has an `internal_path` and the configured url neither sets `internal-path` nor
+  already ends with that path, the router dials the url with the path appended
+  (`https://node.example/key/v2`): hash that.
 - `internal_path` is the spec path the url serves (`/v2`), empty for the root.
 
-Websocket urls and urls not in the provider configuration get no series, and a url whose
+Websocket urls and urls not in the provider configuration get no `rpc_endpoint_url_latest_block`, `rpc_endpoint_url_answered_until_seconds` or `rpc_endpoint_url_relays_serviced_total` series, and a url whose
 tracker is removed loses its series.
 
 ### Optimizer
