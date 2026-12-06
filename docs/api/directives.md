@@ -83,7 +83,9 @@ If the node is unreachable, the request then fails with an error instead of retu
     writes alike: a write that carries `router-select-provider` (or [`router-stickiness`](#keep-a-session-on-one-node))
     is sent to one node only and gives up that broadcast. The reply's
     [`router-fast-tx-participants`](#response-headers) header names the nodes that received the write.
-    To keep the broadcast, send writes without a pin.
+    To keep the broadcast, send writes without a pin. With `router-select-provider-allow-retry: true`,
+    a write whose named node has no URL for its method goes to the rest of the pool and is
+    broadcast as usual.
 
 ## Keep a session on one node
 

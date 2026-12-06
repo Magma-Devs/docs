@@ -106,7 +106,7 @@ If either is missing, each replica keeps its own private table. The header still
 
 The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer. The one exception is set by configuration: a request for a method the session's node has no URL for (see [above](#a-method-the-sessions-node-has-no-url-for)).
 
-A request fails if the session's node cannot serve it (it is busy, or behind the block the request needs), or if the cache backend that holds the session's choice is unreachable. A node taken out of rotation by health checks is replaced: within one replica, the session moves to a new node. With `--shared-state`, requests fail until the node is back or the session's choice expires.
+A request fails if the session's node cannot serve it (it is busy, or too far behind the chain head), or if the cache backend that holds the session's choice is unreachable. A node taken out of rotation by health checks is replaced: within one replica, the session moves to a new node. With `--shared-state`, requests fail until the node is back or the session's choice expires.
 
 !!! info "Requests without the header are never affected"
     This applies only to traffic that carries `router-stickiness`. All other traffic is served as usual.
