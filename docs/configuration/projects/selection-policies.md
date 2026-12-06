@@ -18,7 +18,7 @@ Smart Router sends every relay through a QoS-weighted selector. The selector sco
 4. The active strategy reshapes the latency and sync scores before weighting them (see below).
 5. The selector makes a weighted-random pick. A configurable minimum-selection floor keeps every healthy node in rotation.
 
-Source: [`protocol/provideroptimizer/provider_optimizer.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/provider_optimizer.go), [`weighted_selector.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/weighted_selector.go).
+Source: [`protocol/provideroptimizer/provider_optimizer.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/provider_optimizer.go), [`upstream_selector.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/provideroptimizer/upstream_selector.go).
 
 ## Strategies
 

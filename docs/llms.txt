@@ -35,7 +35,7 @@ These docs are for the open-source core (PolyForm Noncommercial license); manage
 - [Configure](https://docs.magmadevs.com/configuration/): Overview of routing, node selection, caching, and failover configuration.
 - [Connect your app](https://docs.magmadevs.com/api/url/): Endpoint URLs and client samples for viem, ethers, web3.py, and cosmjs.
 - [Config file](https://docs.magmadevs.com/configuration/config-file/): Structure of the Smart Router YAML config file - listeners, upstreams, backups, cache, and cross-validation.
-- [Authentication](https://docs.magmadevs.com/configuration/authentication/): Secure your router endpoints with authentication and access control.
+- [Authentication](https://docs.magmadevs.com/configuration/authentication/): Authenticate Smart Router to upstream nodes and keep credentials out of committed YAML. Put client authentication in a proxy.
 - [Request headers](https://docs.magmadevs.com/api/directives/): Per-request header directives to pin a provider, force a cache refresh, override the timeout, or enable debug logging.
 - [RPC node selection](https://docs.magmadevs.com/configuration/projects/selection-policies/): QoS-weighted provider selection by latency, sync status, and availability, tuned per method category.
 - [Cross-validation](https://docs.magmadevs.com/configuration/failover/cross-validation/): Require consensus across multiple providers before returning a response - the layer that defends against RPC data-poisoning.

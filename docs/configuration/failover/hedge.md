@@ -34,13 +34,13 @@ Both share the attempt counter and the 10-attempt ceiling. Error retries also st
 | All nodes slow | no; the fastest is still slow |
 | One unresponsive node | yes, but [retry](retry.md) also does this once the node errors |
 | Tail latency on indexer-style heavy reads | yes; p99 improves significantly |
-| Write traffic (`sendRawTransaction`) | covered by **stateful fan-out** instead. Methods marked stateful in the spec are sent once, in parallel, to up to 10 eligible primaries. Under the `cost` strategy, or with a node pin, a write goes to one node. Backups get every write with `--stateful-to-backup`, and otherwise only when every primary for the route is out of rotation |
+| Write traffic (`sendRawTransaction`) | covered by **stateful fan-out** instead. Methods marked stateful in the spec are sent once, in parallel, to up to 10 eligible primaries. Under the `cost` strategy, or with a node pin, a write goes to one node. Backups get every write with `--stateful-to-backup`. Otherwise a write reaches them only when no primary of its route can take it: every primary is blocked or out of rotation, or no primary serves the route at all |
 | JSON-RPC batch requests | no; batches are not hedged by default, because a batch can carry a write. See [Batch requests](retry.md#batch-requests) |
 
 ## When to be cautious
 
 - **Cost**: every hedge sends a real upstream request. If you run high traffic and cost matters, compare the gain from hedging with your per-call upstream price.
-- **Idempotency**: methods marked stateful in the spec are never hedged. A state-changing method missing that classification can still be hedged; check its spec.
+- **Idempotency**: methods marked stateful in the spec are never hedged. The router also treats the common transaction-submission methods, such as `eth_sendRawTransaction`, as stateful whatever the spec says. Any other state-changing method that the spec does not mark stateful can still be hedged; check its spec.
 - **Node rate limits**: hedging multiplies your request rate against each node. Make sure your selection policy spreads attempts across the pool.
 
 ## Configuration

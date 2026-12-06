@@ -9,13 +9,14 @@ Directives are request headers that change how Smart Router handles one request.
 
 You send them as HTTP headers, or as call metadata on a gRPC listener ([Over gRPC](#over-grpc)).
 
-The `router-*` and `Router-*` header names on this page are available from v1.7.0.
+The `router-*` and `Router-*` header names on this page are available from v1.7.0. The strict pin and `router-select-provider-allow-retry` are from v1.7.1.
 
 ## Request headers at a glance
 
 | Header | Effect |
 |---|---|
 | `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream. The cache is still checked first. |
+| `router-select-provider-allow-retry` | `true` lets [failover](../configuration/failover/index.md) policies use the rest of the pool after the [pinned](#pin-to-a-specific-node) upstream fails. |
 | `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. |
 | `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). |
 | `router-extension` | [Force an extension](#override-the-extension) such as `archive`. |
@@ -34,7 +35,7 @@ router-select-provider: <upstream-name>
 
 This header **pins** the request to one named upstream. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, the request fails with it: no retry or hedge goes to another node. Add `router-select-provider-allow-retry: true` to let [failover](../configuration/failover/index.md) policies apply to the rest of the pool after the named upstream fails.
 
-The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked or unknown.
+The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked. A name the router has no node for is refused with HTTP 400 and `Selected provider is not configured` (gRPC `INVALID_ARGUMENT`).
 
 !!! warning "The cache answers first - a pinned request may never reach the named node"
     The router checks the response cache **before** node selection runs, and pinning does

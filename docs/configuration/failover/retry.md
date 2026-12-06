@@ -15,7 +15,7 @@ The error classifier ([`protocol/common/error_classifier.go`](https://github.com
 
 | Layer | Examples | Behaviour |
 |---|---|---|
-| **`PROTOCOL_*`** (connection / session) | network timeout, connection reset, node unavailable | mostly retryable; rotate node |
+| **`PROTOCOL_*`** (connection / session) | network timeout, connection reset, node unavailable | transport and consistency errors retry on another node; the rest are terminal |
 | **`NODE_*`** (node response) | 5xx upstream, rate limited, node syncing, data not held (a REST 404) → retryable; a node's own refusal (method not found, unimplemented, endpoint not found, access denied) → retried on another node without blaming the node; request exceeds node limit → terminal | per-code |
 | **`CHAIN_*`** (execution / state) | `eth_call` reverted, out of gas, nonce too low → terminal; block/tx not found, state pruned → retryable | per-code |
 | **`USER_*`** (bad request) | malformed JSON, invalid params, invalid address | always terminal; charges normal CU |

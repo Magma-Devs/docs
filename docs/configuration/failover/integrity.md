@@ -29,7 +29,7 @@ The threshold is `max(allowed_block_lag_for_qos_sync × gap factor, 10)` blocks.
 
 ## Configuration
 
-Set `allowed_block_lag_for_qos_sync` in the chain spec or tune the multiplier with `--consistency-block-gap-factor` (default 2). Finalization distance and block time do not feed this threshold. See [`consistency_config.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/relaycore/consistency_config.go).
+Set `allowed_block_lag_for_qos_sync` in the chain spec or tune the multiplier with `--consistency-block-gap-factor` (default 2, allowed 2 to 8; another value is ignored with a warning). Finalization distance and block time do not feed this threshold. See [`consistency_config.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/relaycore/consistency_config.go).
 
 ## Observability
 

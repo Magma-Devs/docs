@@ -118,7 +118,7 @@ Flags for `smartrouter cache <host:port>`:
 | `--expiration` | `1h` | TTL for finalised entries. |
 | `--expiration-non-finalized` | `500ms` | Floor for a non-finalised entry's TTL. The TTL is max(block time / 8, this value × `--expiration-non-finalized-multiplier`). The RESP backend takes the same floor from `expiration.non-finalized` in its `resp-cache:` block. |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalised TTL (`1.2` = 20% longer). |
-| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalised TTL. |
+| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the `--expiration-non-finalized` floor. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |
 | `--expiration-finalized-node-errors` | `250ms` | TTL for cached finalised node errors. |
 | `--log_level` | `info` | Cache log level. |

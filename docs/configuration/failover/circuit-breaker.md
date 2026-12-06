@@ -22,7 +22,7 @@ The breaker is **per-relay**, not per-node. It does not take a node out of rotat
 
 The breaker usually trips in one of three cases:
 
-1. **All nodes excluded by integrity.** Every node is too far behind the chain head, so the lag filter empties the pool. A request that is not cross-validated is then sent once to those stale nodes, and the breaker trips only if they cannot be selected either. A cross-validated request has no such fallback: after 2 attempts to refill the pool, the breaker trips.
+1. **All nodes excluded by integrity.** Every node is too far behind the chain head, so the lag filter empties the pool. A request that is not cross-validated is then sent once to those stale nodes, and the breaker trips only if they cannot be selected either. A cross-validated request has no such fallback: it fails at once with HTTP 500 and `router-cross-validation-failure-reason: insufficient-capacity`, and the breaker plays no part.
 2. **All nodes errored.** Every retry attempt has returned a retryable error, and the pool is exhausted.
 3. **Misconfiguration.** Endpoint definitions do not match the request, so no node is eligible at all. The breaker error shows this quickly, instead of a timeout that hides the misconfiguration.
 

@@ -29,7 +29,7 @@ SR_CONFIG=config/smartrouter_examples/smartrouter_multichain.yml \
   docker compose -f docker/docker-compose.yml up --build
 ```
 
-The repo also has cached variants (`smartrouter_eth_cached.yml`, `smartrouter_multichain_cached.yml`). They have the same shape, plus the cache sidecar.
+The repo also has cached variants (`smartrouter_eth_cached.yml`, `smartrouter_multichain_cached.yml`). They add the cache sidecar. `smartrouter_eth_cached.yml` keeps the Ethereum example's shape. `smartrouter_multichain_cached.yml` serves only Ethereum on `3360`, Solana on `3361` and Cosmos Hub REST on `3362`.
 
 ## Run any example
 

@@ -169,13 +169,14 @@ divisor back toward `0.5` or `1`.
 | `--shared-state` | `false` | Share state across router replicas through the cache backend (`cache-be` or `resp-cache`): the consumer-consistency "seen block", per-endpoint chain-tracker poll observations (so the fleet polls each upstream about once per interval instead of once per replica), and cross-pod sticky sessions. Poll sharing also requires `--cache-be`; see the [RESP backend caveats](../deployment/cache/redis.md#caveats). |
 | `--resp-cache-addresses` | - | Comma-separated address(es) of a [RESP-compatible backend](../deployment/cache/redis.md) (Redis/Valkey). Enables the RESP backend, which takes precedence over `cache-be`. Standalone: the node address; sentinel: the sentinel addresses; cluster: the configuration endpoint. |
 | `--resp-cache-topology` | `standalone` | `standalone`, `sentinel`, or `cluster`. |
+| `--resp-cache-key-prefix` | - | Namespace for every key on the RESP backend (`[A-Za-z0-9._-]+`). Overrides `key-prefix` in the `resp-cache:` block; with neither set, the prefix is `sr`. Give each deployment that reads a different node set its own prefix. |
 | `--secondary-cache-be` | - | Address of an optional read-only [secondary cache](../deployment/cache/secondary.md), queried when the primary produces no hit. |
 | `--secondary-cache-timeout` | `50ms` | Time budget for each secondary cache lookup. A lookup that runs over it is treated as a miss. |
 | `--secondary-cache-mode` | `read-only` | Secondary cache access mode. Only `read-only` is supported. |
 
 !!! note "The RESP backend's full surface is config-file only"
-    You set TLS, credentials, credential rotation, the read/write split, and key prefixing
-    in the `resp-cache:` YAML block. Only addresses and topology have flags. See
+    You set TLS, credentials, credential rotation, and the read/write split
+    in the `resp-cache:` YAML block. Only addresses, topology and the key prefix have flags. See
     [Redis / Valkey backend](../deployment/cache/redis.md#configuration-reference).
 
 With `--shared-state`, every replica publishes each successful poll of an upstream to
@@ -287,7 +288,7 @@ Flags for `smartrouter cache <host:port>`:
 | `--expiration` | `1h` | TTL for finalized entries. |
 | `--expiration-non-finalized` | `500ms` | Floor for a non-finalized entry's TTL. The TTL is max(block time / 8, this value × `--expiration-non-finalized-multiplier`). |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalized TTL (`1.2` = 20% longer). |
-| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalized TTL. |
+| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the `--expiration-non-finalized` floor. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |
 | `--expiration-finalized-node-errors` | `250ms` | TTL for cached finalized node errors. |
 | `--log_level` | `info` | Cache log level (`trace`…`panic`). |

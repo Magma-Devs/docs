@@ -96,4 +96,4 @@ limiting** are not built into the router. Put a reverse proxy in front for those
 
 ## Forwarded client IP
 
-HTTP listeners accept `X-Forwarded-For` as the client IP without validating it. It is used for upstream IP forwarding when `ip-forwarding` is on, and in some log lines; it does not provide client rate limiting or an audit log. Configure your proxy to replace untrusted forwarded headers. The opt-in WebSocket per-IP connection cap trusts forwarded IPs only through `--websocket-trusted-proxies`.
+HTTP listeners accept `X-Forwarded-For` as the client IP without validating it. It is used for upstream IP forwarding when `ip-forwarding` is on, and in some log lines; it does not provide client rate limiting or an audit log. Configure your proxy to replace untrusted forwarded headers. Two WebSocket limits read the client from `X-Forwarded-For`, and only on a connection from a proxy listed in `--websocket-trusted-proxies`: the opt-in per-IP connection cap, and the per-client cap on XRP Ledger subscriptions.
