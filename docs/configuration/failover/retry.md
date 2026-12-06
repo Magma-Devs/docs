@@ -15,7 +15,7 @@ The error classifier ([`protocol/common/error_classifier.go`](https://github.com
 
 | Layer | Examples | Behaviour |
 |---|---|---|
-| **`PROTOCOL_*`** (connection / session) | network timeout, connection reset, node unavailable | mostly retryable; rotate node |
+| **`PROTOCOL_*`** (connection / session) | network timeout, connection reset, node unavailable | transport and consistency errors retry on another node; the rest are terminal |
 | **`NODE_*`** (node response) | 5xx upstream, rate limited, node syncing, data not held (a REST 404) → retryable; a node's own refusal (method not found, unimplemented, endpoint not found, access denied) → retried on another node without blaming the node; request exceeds node limit → terminal | per-code |
 | **`CHAIN_*`** (execution / state) | `eth_call` reverted, out of gas, nonce too low → terminal; block/tx not found, state pruned → retryable | per-code |
 | **`USER_*`** (bad request) | malformed JSON, invalid params, invalid address | always terminal; charges normal CU |
@@ -35,15 +35,15 @@ The router decides archive routing once, before the first attempt, from the bloc
 | Overall budget | `--default-processing-timeout` (default `30s`) | Ends retries even if attempts remain. |
 | Per-attempt window | `--min-relay-timeout` floor, or `router-relay-timeout` header | When the window passes, the next node is tried in parallel, and the attempt in flight keeps running. See [Timeout](timeout.md). |
 
-The cap you control is `--set-relay-retry-limit`. The error-retry path stops after
-that many errors (default 3). The hardcoded `10` is only the ceiling that the
+The cap you control is `--set-relay-retry-limit`. The error-retry path stops when errors exceed
+that limit: with limit L, the (L+1)th error stops error retries. With the default 3, that is the first attempt plus up to three retries, subject to the pool and overall budget. Hedges can still add attempts. The hardcoded `10` is only the ceiling that the
 ticker/hedge path can reach. Most relays stop much sooner.
 
 ## Turning retries down or off
 
 Retries are on by default and tolerate `--set-relay-retry-limit` errors (default 3). To change this, set the flag:
 
-- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A new WebSocket or gRPC subscription then tries one upstream, as before failover within a subscribe, passing only upstreams whose connection pool in the router has no room ([details](backup.md#websocket-and-grpc-subscriptions)).
+- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A new WebSocket or gRPC subscription then asks one upstream. It passes over only upstreams whose connection pool in the router has no room ([details](backup.md#websocket-and-grpc-subscriptions)).
 - `--set-relay-retry-limit 5` - tolerate more errors before giving up.
 
 This is a global startup flag, not a per-relay control. No per-request header turns off retry for a single call.
@@ -105,7 +105,7 @@ subscriptions, so a rate-limited node is not re-probed on a fixed schedule eithe
 
 ## Pinning to one node
 
-The `router-select-provider` header pins the request to a specific upstream. If that upstream fails, retry runs **on the rest of the pool**. Pinning does not turn off retry. See [Directives](../../api/directives.md).
+The `router-select-provider` header is strict by default: the selected node's answer, including an error, returns without retries or hedges. Set `router-select-provider-allow-retry: true` to allow another node after failure. Sticky sessions remain strict. See [Directives](../../api/directives.md).
 
 ## Observability
 

@@ -56,8 +56,8 @@ infrastructure. Lower latency is a side effect.
     smartrouter config.yml --resp-cache-addresses "my-valkey:6379"
     ```
 
-    A flag you pass explicitly overrides the YAML value. Only `--resp-cache-addresses` and
-    `--resp-cache-topology` exist as flags. Every other option is config-file only.
+    A flag you pass explicitly overrides the YAML value. `--resp-cache-addresses`,
+    `--resp-cache-topology` and `--resp-cache-key-prefix` exist as flags. Every other option is config-file only.
 
 === "Docker Compose"
 
@@ -198,7 +198,7 @@ attempt**, because the underlying client cannot stream re-auth to live connectio
 apply on reconnects and failovers, and are not pushed to idle connections. Keep the
 previous credential valid for a rotation grace window (standard ACL dual-credential
 practice), and rotation works without interruption there too. This applies to the
-**data-node** password under sentinel, not just `sentinel-password-file`. Because in-place
+**data-node** `password-file` under sentinel. Sentinel control-plane credentials, including `sentinel-password-file`, are read once at startup and require a restart to rotate. Because in-place
 re-auth is not possible there, the router does not run the rotation poller under sentinel
 at all. Instead, it logs once at startup that rotation applies on reconnect, rather than
 reporting rotations it cannot deliver.
@@ -276,7 +276,7 @@ Keeping `cache-be:` in place next to `resp-cache:` is intended: it is the rollba
   once per listen endpoint and **polls locally**. Everything else the sidecar caches works
   the same: relay entries, chain tip, shared-state seen-block, block-hash→height. If you
   need the peer gate, stay on the sidecar.
-- **Sentinel credential rotation** applies per connection attempt, not in place. See
+- **Sentinel data-node password-file rotation** applies on new connections, not in place. Sentinel control-plane credential rotation requires a restart. See
   [Credential rotation](#credential-rotation).
 - **`read-addresses` selects an endpoint, not a replica role.** See
   [Multi-region reads](#multi-region-reads-readwrite-split).

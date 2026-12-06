@@ -128,6 +128,6 @@ You can run both together.
 | `smartrouter_cross_validation_provider_agreements_total` / `_provider_disagreements_total` | per-provider agreement / disagreement counts |
 | `smartrouter_cross_validation_mismatch_total` | content outliers by `group` and `finality`. Divergence after finality is the most useful signal to alert on |
 | `smartrouter_cross_validation_failures_total` | failures broken down by `reason` (structural vs. quorum disagreement) |
-| Tracing | each fan-out attempt is a parallel span; the comparator's verdict is a span event |
+| Tracing | each fan-out attempt is a parallel span |
 
 See the [Metrics reference](../../reference/metrics.md#cross-validation) for labels and types.
