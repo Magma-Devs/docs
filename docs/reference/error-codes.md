@@ -205,9 +205,9 @@ chains.
 | 1009 | `PROTOCOL_NETWORK_UNREACHABLE` | Network or host unreachable (no route) | Yes |
 | 1010 | `PROTOCOL_NO_PROVIDERS` | No nodes/pairings available | No |
 | 1011 | `PROTOCOL_ALL_ENDPOINTS_DISABLED` | All node endpoints disabled | No |
-| 1012 | `PROTOCOL_PROVIDER_UNAVAILABLE` | Reserved; not produced by Smart Router. A node's gRPC UNAVAILABLE is `NODE_SERVICE_UNAVAILABLE` (2006) | Yes |
+| 1012 | `PROTOCOL_PROVIDER_UNAVAILABLE` | The router could not deliver a gRPC call to the upstream: no stream was opened, for example after a failed TLS handshake or when the node's name resolves to no address. Also logged when a request pinned with `router-select-provider` cannot be served by that upstream. A node's own gRPC UNAVAILABLE is `NODE_SERVICE_UNAVAILABLE` (2006) | Yes |
 | 1013 | `PROTOCOL_PROVIDER_ABORTED` | Reserved; not produced by Smart Router. A node's gRPC ABORTED is `NODE_ABORTED` (2019) | Yes |
-| 1014 | `PROTOCOL_PROVIDER_DATA_LOSS` | Reserved; not produced by Smart Router. A node's gRPC DATA_LOSS classifies as `UNKNOWN_ERROR` | Yes |
+| 1014 | `PROTOCOL_PROVIDER_DATA_LOSS` | Reserved; not produced by Smart Router. A node's gRPC DATA_LOSS is `NODE_INTERNAL_ERROR` (2003) | Yes |
 | 1015 | `PROTOCOL_INSUFFICIENT_PROVIDERS` | Insufficient providers available for addon or cross-validation | No |
 | 1020 | `PROTOCOL_RATE_LIMITED` | Router-side rate limit exceeded | No |
 | 1021 | `PROTOCOL_MAX_CU_EXCEEDED` | Maximum compute units exceeded for session | No |
@@ -261,7 +261,7 @@ matcher looks for.
 | 2016 | `NODE_UNAUTHORIZED` | Upstream rejected the router's credentials on JSON-RPC or gRPC; another node's credentials may work | Yes | HTTP 401 on JSON-RPC and gRPC. A REST HTTP 401 is 2018 |
 | 2017 | `NODE_DATA_NOT_HELD` | Node does not hold the requested data: pruned, not seen yet, or never existed | Yes | REST HTTP 404; gRPC 5 (`NOT_FOUND`), gRPC 11 (`OUT_OF_RANGE`) |
 | 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule, proxy auth, protocol, region; another node may serve it | Yes | REST HTTP 401, 402, 403, 407, 426, 451 |
-| 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`) |
+| 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped, and by CometBFT's `broadcast_tx_commit` for a transaction that passed `CheckTx` but was not committed within the node's timeout. The transaction may still land; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`); Tendermint RPC -32603 `timed out waiting for tx to be included in a block` |
 | 2101 | `NODE_BITCOIN_WARMUP` | Node still warming up (Bitcoin -28) | Yes | - |
 | 2102 | `NODE_BITCOIN_INITIAL_DOWNLOAD` | Node in initial block download (Bitcoin -10) | Yes | - |
 | 2103 | `NODE_BITCOIN_NOT_CONNECTED` | Node has no peers (Bitcoin -9) | Yes | - |
