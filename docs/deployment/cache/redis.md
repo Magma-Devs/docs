@@ -56,8 +56,8 @@ infrastructure. Lower latency is a side effect.
     smartrouter config.yml --resp-cache-addresses "my-valkey:6379"
     ```
 
-    A flag you pass explicitly overrides the YAML value. Only `--resp-cache-addresses` and
-    `--resp-cache-topology` exist as flags. Every other option is config-file only.
+    A flag you pass explicitly overrides the YAML value. `--resp-cache-addresses`,
+    `--resp-cache-topology` and `--resp-cache-key-prefix` exist as flags. Every other option is config-file only.
 
 === "Docker Compose"
 
@@ -198,7 +198,7 @@ attempt**, because the underlying client cannot stream re-auth to live connectio
 apply on reconnects and failovers, and are not pushed to idle connections. Keep the
 previous credential valid for a rotation grace window (standard ACL dual-credential
 practice), and rotation works without interruption there too. This applies to the
-**data-node** password under sentinel, not just `sentinel-password-file`. Because in-place
+**data-node** `password-file` under sentinel. Sentinel control-plane credentials, including `sentinel-password-file`, are read once at startup and require a restart to rotate. Because in-place
 re-auth is not possible there, the router does not run the rotation poller under sentinel
 at all. Instead, it logs once at startup that rotation applies on reconnect, rather than
 reporting rotations it cannot deliver.
@@ -242,7 +242,7 @@ The shared `smartrouter_cache_*` hit/miss series keep working as before. For the
 reference, see
 [Metrics → RESP cache backend](../../reference/metrics.md#resp-cache-backend).
 
-A router started with `--debug-relays` adds a `Lava-Cache-Backend` header to responses
+A router started with `--debug-relays` adds a `Router-Cache-Backend` header to responses
 served from the cache. The header names the node that served the hit: the current master
 under sentinel, or the shard that was used under cluster. It is behind the debug flag
 because it exposes internal infrastructure addresses.
@@ -269,14 +269,7 @@ Keeping `cache-be:` in place next to `resp-cache:` is intended: it is the rollba
 
 ## Caveats
 
-- **The fleet chain-tracker gate isn't carried over.** The per-endpoint gate lets pods
-  reuse each other's successful upstream polls. It is a sidecar RPC backed by a dedicated
-  store on the cache server, not a cache-engine behaviour. So it does not pass through the
-  key/value interface this backend implements. A router on the RESP backend logs a warning
-  once per listen endpoint and **polls locally**. Everything else the sidecar caches works
-  the same: relay entries, chain tip, shared-state seen-block, block-hash→height. If you
-  need the peer gate, stay on the sidecar.
-- **Sentinel credential rotation** applies per connection attempt, not in place. See
+- **Sentinel data-node password-file rotation** applies on new connections, not in place. Sentinel control-plane credential rotation requires a restart. See
   [Credential rotation](#credential-rotation).
 - **`read-addresses` selects an endpoint, not a replica role.** See
   [Multi-region reads](#multi-region-reads-readwrite-split).
@@ -291,7 +284,7 @@ Keeping `cache-be:` in place next to `resp-cache:` is intended: it is the rollba
 | Sentinel discovery fails with credentials that work on the data nodes | Sentinels authenticate separately. Set `sentinel-password` / `sentinel-password-file`. |
 | Only `key-prefix:chaintip:*` keys appear | A `latest`-style query was relayed. Those entries have a sub-second TTL and expire before you can look. Request a finalised block to see an entry that lasts. |
 | Reads still land on the primary under sentinel/cluster | Expected: `read-addresses` re-discovers and resolves to the master. Use a managed reader endpoint in `standalone` shape. |
-| `Lava-Cache-Backend` header missing | Either the response wasn't a cache hit (check `Lava-Provider-Address`), or the router isn't running with `--debug-relays`. |
+| `Router-Cache-Backend` header missing | Either the response wasn't a cache hit (check `Router-Provider-Address`), or the router isn't running with `--debug-relays`. |
 
 ## See also
 

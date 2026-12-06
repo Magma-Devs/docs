@@ -61,13 +61,13 @@ The request goes through the full pipeline (upstream selection, retry, hedging, 
 
 -   **Supported chains**
 
-    {{ chains.total }} chains, including Ethereum and Lava, each configured by a chain spec.
+    {{ chains.total }} chains, including Ethereum, Solana and Cosmos Hub, each configured by a chain spec.
 
     [Browse chains →](reference/chains/index.md)
 
 -   **Why Smart Router?**
 
-    The problems it solves and how it compares to a plain proxy.
+    What it adds over building your own RPC proxy.
 
     [Read the overview →](why.md)
 

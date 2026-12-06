@@ -15,7 +15,7 @@ They cover four topics:
 | [Profiling](../profiling.md) | Continuous CPU / memory / mutex / block profiles to Pyroscope (or one-off `pprof`). |
 | [Error codes](../error-codes.md) | The internal error taxonomy seen in logs and the `smartrouter_errors_total` metric, with retryability. |
 
-The prebuilt [dashboard overlay](../../deployment/docker-compose.md#add-the-dashboard)
+The prebuilt [dashboard](../../deployment/dashboard.md)
 graphs the metric series with no extra setup. Most signals are off until you connect the
 router to a collector, Pyroscope, or Prometheus. Each of these pages explains how to turn
 its signal on.
