@@ -96,4 +96,14 @@ limiting** are not built into the router. Put a reverse proxy in front for those
 
 ## Forwarded client IP
 
-HTTP listeners accept `X-Forwarded-For` as the client IP without validating it. It is used for upstream IP forwarding when `ip-forwarding` is on, and in some log lines; it does not provide client rate limiting or an audit log. Configure your proxy to replace untrusted forwarded headers. Two WebSocket limits read the client from `X-Forwarded-For`, and only on a connection from a proxy listed in `--websocket-trusted-proxies`: the opt-in per-IP connection cap, and the per-client cap on XRP Ledger subscriptions.
+HTTP listeners accept `X-Forwarded-For` as the client IP without validating it. It is used for upstream IP forwarding when `ip-forwarding` is on, and in some log lines; it does not provide client rate limiting or an audit log. Configure your proxy to replace untrusted forwarded headers.
+
+Two WebSocket limits read the client from `X-Forwarded-For`: the per-client connection limit (`--limit-parallel-websocket-connections-per-ip`) and the per-client cap on XRP Ledger subscriptions. Both trust the header only from the proxies listed in `--websocket-trusted-proxies`, by default loopback and the private ranges:
+
+- A connection from a trusted proxy is counted against the first address, read from the right of the header, that is not a trusted proxy.
+- Any other connection is counted against its own address.
+- Entries to the left of that address are the client's own claims and are never read, and neither is its `User-Agent`.
+- The header's lines are read in order as one list, so a proxy that adds its own `X-Forwarded-For` line instead of appending to the one it received is read too.
+- If the walk reaches an entry that is not an IP address, or runs out of entries, the connection is counted against the last address it read.
+
+List only proxies that append to `X-Forwarded-For` the address they received the request from. If a CDN sits in front of your gateway, add its ranges, or every client behind one CDN edge shares one connection allowance and one subscription cap.

@@ -104,7 +104,7 @@ node-urls:
 Smart Router does not authenticate inbound client requests, enforce API keys, or
 rate-limit per client in v1. It leaves these to the edge on purpose. Put NGINX, a
 cloud load balancer, or an API gateway in front to handle client auth and rate
-limiting. The router uses `X-Forwarded-For` for upstream forwarding when `ip-forwarding` is on and in some log lines, not HTTP client rate limiting or an audit log. See [Forwarded client IP](../api/url.md#forwarded-client-ip). Router CORS is configured with `--cors-*` flags.
+limiting. The router uses `X-Forwarded-For` for upstream forwarding when `ip-forwarding` is on and in some log lines, not HTTP client rate limiting or an audit log. The per-client WebSocket limits read it only through trusted proxies; see [Forwarded client IP](../api/url.md#forwarded-client-ip). Router CORS is configured with `--cors-*` flags.
 
 For per-request *behaviour* overrides that clients can send (pinning a node, forcing
 a cache refresh, requesting cross-validation), see [Directives](../api/directives.md).
