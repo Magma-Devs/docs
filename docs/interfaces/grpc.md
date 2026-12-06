@@ -120,10 +120,6 @@ for: `latest`, `earliest` or a number. The router uses it to pick a node that ho
 block, and in the cache key. The header is forwarded to the node, and the node's own
 `x-cosmos-block-height` comes back to you. The router never writes this header itself.
 
-On Sui, every reply's `x-sui-checkpoint-height` is the node's latest checkpoint. The router
-takes it as that node's latest block, whatever the method, so it learns how far each node
-has got from your own traffic. A node's latest block never moves backwards.
-
 ## How the router reads a gRPC reply
 
 Any status other than `OK` is a node error. To tell whether an `OK` reply is an error, the
@@ -316,9 +312,9 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 ## Calls the router does not serve
 
 The router serves single-reply calls, and the server streams the chain's spec declares as
-subscriptions. It refuses every other call with `UNIMPLEMENTED`, before any node is asked,
-and no node is blamed. A refusal ends that call only: the next call on the same connection
-is served. Do not retry a refused call: use another method.
+subscriptions. It refuses every other call with `UNIMPLEMENTED`, and no node is blamed. A
+refusal ends that call only: the next call on the same connection is served. Do not retry
+a refused call: use another method.
 
 | Call | Message |
 | --- | --- |
@@ -332,9 +328,9 @@ The router knows a call's shape from the method's descriptor (see
 the shape by what the call does, and refuses it the same way:
 
 - When you send a second request message, the call is refused. Your first message may
-  already have reached one node.
-- When a node sends a second reply message, the call is refused. One node was asked, and it
-  is not blamed. No other node is asked.
+  already have been sent to one or more nodes.
+- When a node sends a second reply message, or ends its stream with no reply, the call is
+  refused. One node was asked, and it is not blamed. No other node is asked.
 - A two-way call that sends one message and then waits for a reply, without closing its
   side, cannot be told from a single-reply call. It is sent as one.
 
@@ -354,7 +350,8 @@ balancer can use it the way it uses the HTTP health check.
 
 - `Check` with the empty service name answers `SERVING` when the HTTP health check would
   answer `200 Healthy`, and `NOT_SERVING` when it would answer `503 Unhealthy`.
-- Any other service name gets `NOT_FOUND`.
+- `Check` with any other service name gets `NOT_FOUND`. `Watch` sends `SERVICE_UNKNOWN`
+  once and stays open.
 - `Watch` sends the status at once, then each change. The router checks for a change every
   second.
 - `List` returns the empty service name with its status.
@@ -366,6 +363,10 @@ grpcurl -plaintext 127.0.0.1:3361 grpc.health.v1.Health/Check
 ```json
 {"status": "SERVING"}
 ```
+
+grpcurl finds the method through reflection, and the router's reflection describes
+`grpc.health.v1.Health` from the node's descriptors. If the node cannot describe it, pass
+the service's proto file with `-proto`.
 
 ## Replies the router writes
 
