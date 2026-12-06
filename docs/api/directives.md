@@ -9,13 +9,14 @@ Directives are request headers that change how Smart Router handles one request.
 
 You send them as HTTP headers, or as call metadata on a gRPC listener ([Over gRPC](#over-grpc)).
 
-The `router-*` and `Router-*` header names on this page are available from v1.7.0.
+The `router-*` and `Router-*` header names on this page are available from v1.7.0. The strict pin and `router-select-provider-allow-retry` are from v1.7.1.
 
 ## Request headers at a glance
 
 | Header | Effect |
 |---|---|
 | `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream. The cache is neither read nor written. |
+| `router-select-provider-allow-retry` | `true` lets [failover](../configuration/failover/index.md) policies use the rest of the pool after the [pinned](#pin-to-a-specific-node) upstream fails. |
 | `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. The cache is neither read nor written. |
 | `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). The cache is not read. |
 | `router-extension` | [Force an extension](#override-the-extension) such as `archive`. |
@@ -32,9 +33,9 @@ Each header has its own section below. The router sends metadata back in [respon
 router-select-provider: <upstream-name>
 ```
 
-This header sends the request to one named upstream, skipping the QoS optimizer. If that upstream fails, [failover](../configuration/failover/index.md) policies still apply to the rest of the pool.
+This header **pins** the request to one named upstream. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, the request fails with it: no retry or hedge goes to another node. Add `router-select-provider-allow-retry: true` to let [failover](../configuration/failover/index.md) policies apply to the rest of the pool after the named upstream fails.
 
-The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked or unknown.
+The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked. A name the router has no node for is refused with HTTP 400 and `Selected provider is not configured` (gRPC `INVALID_ARGUMENT`).
 
 !!! note "A pinned request is never answered from the cache, and never fills it"
     The router does not read the response cache for a request that carries
@@ -243,6 +244,7 @@ Smart Router adds metadata to every response about how the relay was served. The
 | `Router-Provider-Address` | The node that finally served the response. When the request was retried or hedged, it is a comma-separated list of every node asked, in the order they were asked, with the node whose answer was returned last. The literal value **`Cached`** means the [cache](../deployment/cache/index.md) answered and the router contacted *no* node. A request that carries `router-select-provider`, `router-stickiness` or `router-providers-block` is never answered from the cache, so it never reads `Cached`. No header marks a [backup](../configuration/failover/backup.md). Compare the names with your `backup-direct-rpc` list. |
 | `Router-Retries` | Number of attempts after the first, retries and hedges alike, including a hedge still running when the reply was built. Absent when `0`. Always `0` for a write, which goes to several nodes at once by design. |
 | `Provider-Latest-Block` | Latest block the serving node reported. |
+| `router-hedge-triggered` | `true` when the router sent a parallel [hedged](../configuration/failover/hedge.md) attempt for this request. Absent otherwise; never `false`. |
 | `router-fast-tx-participants` | On a write only: the nodes the router sent it to, in brackets and space-separated, e.g. `[node-a node-b]`. A single name means the write was not broadcast, for example because it was [pinned](#pin-to-a-specific-node). |
 | `Router-Guid` | Unique request id. Use it to find the request in logs and traces. |
 | `Router-Errored-Providers` | Nodes that errored on this request. |

@@ -31,7 +31,7 @@ whether its primary is the sidecar or a RESP backend.
 
 ## How the router finds it
 
-The router finds the cache through `cache-be:` **in the config file**, not through a flag:
+The router finds the cache through `cache-be:` in the config file or through `--cache-be` (an explicitly passed flag takes precedence, even when empty):
 
 ```yaml
 # in your config.yml
@@ -131,9 +131,9 @@ Flags for `smartrouter cache <host:port>`:
 | `--metrics_address` | `disabled` | Prometheus metrics address (e.g. `0.0.0.0:5555`). |
 | `--max-items` | `2147483648` | Maximum number of entries to keep. |
 | `--expiration` | `1h` | TTL for finalised entries. |
-| `--expiration-non-finalized` | `500ms` | TTL for non-finalised ("latest") entries. |
+| `--expiration-non-finalized` | `500ms` | Floor for a non-finalised entry's TTL. The TTL is max(block time / 8, this value × `--expiration-non-finalized-multiplier`). The RESP backend takes the same floor from `expiration.non-finalized` in its `resp-cache:` block. |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalised TTL (`1.2` = 20% longer). |
-| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalised TTL. |
+| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the `--expiration-non-finalized` floor. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |
 | `--expiration-finalized-node-errors` | `250ms` | TTL for cached finalised node errors. |
 | `--log_level` | `info` | Cache log level. |
