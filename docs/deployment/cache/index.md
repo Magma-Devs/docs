@@ -31,7 +31,7 @@ whether its primary is the sidecar or a RESP backend.
 
 ## How the router finds it
 
-The router finds the cache through `cache-be:` **in the config file**, not through a flag:
+The router finds the cache through `cache-be:` in the config file or through `--cache-be` (an explicitly passed flag takes precedence, even when empty):
 
 ```yaml
 # in your config.yml
@@ -98,23 +98,42 @@ with different ids shares one entry. The cache stores:
   (briefly), so a known-bad query is not sent again to every node.
 
 What is **not** cached: writes (`eth_sendRawTransaction` and similar), pending/`latest`
-mutable state beyond its short TTL, and anything a client marks with
-[`lava-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh). Each chain's
+mutable state beyond its short TTL, a JSON-RPC or
+Tendermint RPC reply whose `result` is `null` or `[]` (or a batch that includes one), and the answer to a request pinned to a node with
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) or
+[`router-stickiness`](../../api/directives.md#keep-a-session-on-one-node). A `null` or `[]`
+can be a lagging node's answer for data it has not seen yet, so the caller that asked gets
+it and the cache never does: a repeat of such a read reaches a node again. The same goes
+for a REST reply that answers nothing (`null`, `{}`, or only an error) for a block at or
+below the router's tip, and for a GraphQL reply with an error or with a root field that is
+`null` or `[]`. A pinned node's answer is that node's view, not the chain's. Each chain's
 [spec](../../reference/chains/specs.md) categories decide which methods can be cached at
 all. It is not a setting on the cache.
 
-The cache lookup is skipped in exactly three cases: a stateful (write) method, a request
-carrying `lava-force-cache-refresh`, and a request running
-[cross-validation](../../configuration/failover/cross-validation.md), which needs fresh
-answers from several nodes to compare.
+The cache lookup is skipped for:
 
-!!! warning "Pinning a node does not bypass the cache"
-    [`lava-select-provider`](../../api/directives.md#pin-to-a-specific-node) is a
-    *selection* preference, and the cache is checked before selection runs. So a pinned
-    request that hits a warm entry returns `Lava-Provider-Address: Cached` without
-    contacting the named node. That response cannot tell you whether the node is
-    reachable. Monitoring checks and any test that asserts on a specific node must also
-    send `lava-force-cache-refresh`, or use a request the cache cannot answer.
+- a stateful (write) method, a method whose answer belongs to the node that gave it, such
+  as its mempool, its peers or its sync status, and a request that each node answers from
+  its own server version or state: GraphQL's `__schema` and `__type`, Sui's
+  `serviceConfig` and `simulateTransaction`, and Sui's gRPC `SimulateTransaction`. The
+  answers to these are not written either;
+- a request carrying
+  [`router-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh). Its answer
+  is written and replaces the entry;
+- a request running [cross-validation](../../configuration/failover/cross-validation.md),
+  which needs fresh answers from several nodes to compare;
+- a retry after a node error the cache answered, which would find the same entry again;
+- a request that chooses its node with
+  [`router-select-provider`](../../api/directives.md#pin-to-a-specific-node),
+  [`router-stickiness`](../../api/directives.md#keep-a-session-on-one-node) or
+  [`router-providers-block`](../../api/directives.md#steer-node-selection). It is answered by a
+  node it allows, never by an entry another node wrote. A request that names or keeps a node
+  does not write the cache either. The answer to a request that only excludes nodes is still
+  cached for other requests.
+
+On v1.6.7 and earlier the cache was read first, so a request that named or kept a node
+could be answered from the cache without reaching that node. On v1.7.1 and earlier a
+`null` or `[]` result could be cached, and a pinned request's answer was written.
 
 ## Tuning flags
 
@@ -125,9 +144,9 @@ Flags for `smartrouter cache <host:port>`:
 | `--metrics_address` | `disabled` | Prometheus metrics address (e.g. `0.0.0.0:5555`). |
 | `--max-items` | `2147483648` | Maximum number of entries to keep. |
 | `--expiration` | `1h` | TTL for finalised entries. |
-| `--expiration-non-finalized` | `500ms` | TTL for non-finalised ("latest") entries. |
+| `--expiration-non-finalized` | `500ms` | Floor for a non-finalised entry's TTL. The TTL is max(block time / 8, this value × `--expiration-non-finalized-multiplier`). The RESP backend takes the same floor from `expiration.non-finalized` in its `resp-cache:` block. |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalised TTL (`1.2` = 20% longer). |
-| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalised TTL. |
+| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the `--expiration-non-finalized` floor. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |
 | `--expiration-finalized-node-errors` | `250ms` | TTL for cached finalised node errors. |
 | `--log_level` | `info` | Cache log level. |
@@ -146,7 +165,7 @@ then also share three things through the cache:
   makes and reuses fresh ones from the others. Every upstream is then polled about once
   per interval across the fleet, instead of once per replica. This is what stops the
   router's own polling load from growing with the replica count;
-- **sticky sessions**: a `lava-stickiness` id resolves to the same upstream on every
+- **sticky sessions**: a `router-stickiness` id resolves to the same upstream on every
   replica. Without the flag, stickiness stays local to each pod.
 
 The seen-block state and sticky sessions work through either backend. The chain-tracker

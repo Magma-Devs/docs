@@ -24,7 +24,7 @@ Hedging uses the same mechanism as retry. The only difference is *why* the next 
 | Previous attempt errored | retry |
 | Previous attempt is taking too long | hedge |
 
-Both add to the same retry counter, and both are capped at 10 attempts per relay.
+Both share the attempt counter and the 10-attempt ceiling. Error retries also stop when errors exceed `--set-relay-retry-limit` (default 3); ticker hedges skip that error-limit check.
 
 ## When hedges win
 
@@ -34,26 +34,28 @@ Both add to the same retry counter, and both are capped at 10 attempts per relay
 | All nodes slow | no; the fastest is still slow |
 | One unresponsive node | yes, but [retry](retry.md) also does this once the node errors |
 | Tail latency on indexer-style heavy reads | yes; p99 improves significantly |
-| Write traffic (`sendRawTransaction`) | covered by **stateful fan-out** instead. Write paths are always sent to all eligible nodes, independent of hedging |
+| Write traffic (`sendRawTransaction`) | covered by **stateful fan-out** instead. Methods marked stateful in the spec are sent once, in parallel, to up to 10 eligible primaries. Under the `cost` strategy, or with a node pin, a write goes to one node. Backups get every write with `--stateful-to-backup`. Otherwise a write reaches them only when no primary of its route can take it: every primary is blocked or out of rotation, or no primary serves the route at all |
 | JSON-RPC batch requests | no; batches are not hedged by default, because a batch can carry a write. See [Batch requests](retry.md#batch-requests) |
 
 ## When to be cautious
 
 - **Cost**: every hedge sends a real upstream request. If you run high traffic and cost matters, compare the gain from hedging with your per-call upstream price.
-- **Idempotency**: hedging non-idempotent calls (writes that change state on the upstream) can cause duplicate side effects. Smart Router does not currently tell these calls apart. If your upstream protocol is non-idempotent, disable hedging or accept the risk.
+- **Idempotency**: methods marked stateful in the spec are never hedged. The router also treats the common transaction-submission methods, such as `eth_sendRawTransaction`, as stateful whatever the spec says. Any other state-changing method that the spec does not mark stateful can still be hedged; check its spec.
 - **Node rate limits**: hedging multiplies your request rate against each node. Make sure your selection policy spreads attempts across the pool.
 
 ## Configuration
 
-The hedge tick interval is currently derived from the chain (from `average_block_time` and the per-method category). It is not a YAML setting. Hedge attempts share the 10-attempt cap with retries. See [Retry](retry.md).
+The hedge interval is the per-attempt window: a method-specific `timeout_ms`, or CU × 100ms floored by `--min-relay-timeout` (default 1s), plus two block times for hanging methods. The `router-relay-timeout` header overrides it. There is no global disable-hedging flag. A header window at or above the request budget, or a strict node pin, prevents hedging for that request. The global floor is capped to half the processing timeout if set at or above it. See [Timeout](timeout.md) and [Retry](retry.md).
 
 ## Observability
 
 | Metric | Meaning |
 |---|---|
-| `smartrouter_hedge_total` | hedge (batch-ticker) relays sent |
+| `smartrouter_hedge_total` | requests that hedged, counted once per request |
 | `smartrouter_hedge_success_total` / `smartrouter_hedge_failed_total` | hedged requests that succeeded / failed |
 | `smartrouter_hedge_attempts` | histogram of hedge relays per request (buckets 1…10) |
 | Tracing | each hedged attempt is a parallel span under the same parent |
+
+On the response, a hedge sets `router-hedge-triggered: true`, and the attempt that lost the race still counts in `Router-Retries` and is named in `Router-Provider-Address`, even though the router cancelled it once the winner answered. See [Response headers](../../api/directives.md#response-headers).
 
 See the [Metrics reference](../../reference/metrics.md#hedging) for labels and types.
