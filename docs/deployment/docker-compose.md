@@ -11,7 +11,7 @@ faster way to start.
 
 The repo includes one parameterized compose stack. The base file
 (`docker/docker-compose.yml`) runs the **router** against any example config. Optional
-overlays add the **cache** and the **dashboard**.
+overlays add cache backends. The dashboard runs from its own repository and stack.
 
 ## Run the router
 
@@ -39,28 +39,31 @@ SR_CONFIG=config/smartrouter_examples/smartrouter_multichain.yml \
 The compose file publishes every port that any bundled example uses. A config binds
 only the listeners it declares, and the other ports stay idle.
 
+The following table is the **multichain** mapping, not the single-chain layout.
+
 | Port | Chain (index) | Interface | Used by |
 | --- | --- | --- | --- |
 | `3360` | Ethereum (`ETH1`) | JSON-RPC | eth, multichain |
-| `3361` | Solana (`SOLANA`) | JSON-RPC | solana, multichain |
-| `3362` | Bitcoin (`BTC`) | JSON-RPC | bitcoin, multichain |
-| `3363` | Hyperliquid (`HYPERLIQUID`) | JSON-RPC | hyperliquid, multichain |
-| `3364` | Cosmos Hub (`COSMOSHUB`) | REST | cosmos, multichain |
-| `3365` | Cosmos Hub (`COSMOSHUB`) | Tendermint RPC | cosmos, multichain |
-| `3366` | Cosmos Hub (`COSMOSHUB`) | gRPC | cosmos, multichain |
-| `3367` | Aptos (`APT1`) | REST | aptos, multichain |
+| `3361` | Solana (`SOLANA`) | JSON-RPC | multichain |
+| `3362` | Bitcoin (`BTC`) | JSON-RPC | multichain |
+| `3363` | Hyperliquid (`HYPERLIQUID`) | JSON-RPC | multichain |
+| `3364` | Cosmos Hub (`COSMOSHUB`) | REST | multichain |
+| `3365` | Cosmos Hub (`COSMOSHUB`) | Tendermint RPC | multichain |
+| `3366` | Cosmos Hub (`COSMOSHUB`) | gRPC | multichain |
+| `3367` | Aptos (`APT1`) | REST | multichain |
 | `7779` | - | - | router Prometheus metrics |
 
-Single-chain examples (e.g. `smartrouter_solana.yml`) bind their chain on `3360`.
-The `multichain` example is the only config that uses the whole `3360`–`3367` range at
-once, with one listener per chain/interface as in the table above.
+Single-chain examples (e.g. `smartrouter_solana.yml`) start on `3360`. The single Cosmos config serves REST on `3360`, gRPC on `3361`, and Tendermint RPC on `3362`.
+The `multichain` example uses the whole `3360`–`3367` range at once, with one listener per
+chain/interface as in the table above. `smartrouter_multichain_cross_validation.yml` binds the
+same range.
 
 ## Environment variables
 
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `SR_CONFIG` | `config/smartrouter_examples/smartrouter_eth.yml` | Which config the router runs. |
-| `SR_SPEC` | `specs/` | Spec source: the bundled snapshot, or a lava-specs GitHub/GitLab URL to resolve any chain (e.g. `LAV1`). See [the wizard's `SR_SPEC` note](wizard.md#which-specs-the-router-loads-sr_spec). |
+| `SR_SPEC` | `specs/` | Spec source: the bundled snapshot, or a lava-specs GitHub/GitLab URL to resolve any chain (e.g. `POLYGON`). See [the wizard's `SR_SPEC` note](wizard.md#which-specs-the-router-loads-sr_spec). |
 | `SR_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error`. |
 | `SR_LOG_FORMAT` | `json` | `json` or `text`. |
 
@@ -78,7 +81,7 @@ SR_CONFIG=config/smartrouter_examples/smartrouter_eth_cached.yml \
 Without the overlay, the cache service never starts. The [Cache](cache/index.md) page
 has the full detail: what is cached, TTLs, and shared state.
 
-Two more overlays sit on top of this one:
+The Redis / Valkey overlay goes directly on the base file, replacing the sidecar overlay. Only the secondary-cache overlay layers on top of the sidecar overlay:
 
 ```bash
 # Redis / Valkey instead of the sidecar - pair with a config declaring `resp-cache:`
@@ -154,7 +157,7 @@ want to query. For example, use `3364` for the Cosmos Hub REST listener:
 curl -s http://localhost:3364/cosmos/base/tendermint/v1beta1/blocks/latest
 ```
 
-A successful relay also has `Smart-Router-*` response headers that name the upstream
+A successful relay also has `Router-*` response headers that name the upstream
 that served it. Add `-i` to the `curl` command to see them. If you keep getting `error`
 responses or refused connections, the listener never came up. Check the container logs
 (`docker compose -f docker/docker-compose.yml logs router`) to find the failing upstream

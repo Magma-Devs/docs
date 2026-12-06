@@ -22,16 +22,16 @@ http://<host>:<port><chain-specific-path>
 | `<host>:<port>` | a listener you defined in `endpoints[]` of your YAML config |
 | `<chain-specific-path>` | the path the chain itself expects: `/` for Ethereum JSON-RPC, `/cosmos/...` for Cosmos REST, `/status` for Tendermint RPC |
 
-## Default ports
+## Example ports
 
-The example configs use these ports:
+The router has no default listener port. These rows describe separate configs: Ethereum uses `smartrouter_eth.yml`; Cosmos Hub uses `smartrouter_cosmos.yml`. Do not run both on the same host ports. The multichain example uses a different mapping (see [Docker Compose](../deployment/docker-compose.md)).
 
-| Chain × interface | Default port |
+| Chain × interface | Example port |
 |---|---|
 | Ethereum (JSON-RPC) | `3360` |
-| Lava REST | `3360` |
-| Lava gRPC | `3361` |
-| Lava Tendermint RPC | `3362` |
+| Cosmos Hub REST | `3360` |
+| Cosmos Hub gRPC | `3361` |
+| Cosmos Hub Tendermint RPC | `3362` |
 
 Each `endpoints[]` entry has a `network-address` field (e.g. `0.0.0.0:3360`). You can change it as needed.
 
@@ -116,7 +116,7 @@ How to handle the id:
 
 ## TLS
 
-The router listens on plain HTTP. For TLS termination, and also for client authentication, CORS, and rate limiting, put a reverse proxy in front (NGINX, HAProxy, or your cloud load balancer). See [Authentication → Authenticating your clients](../configuration/authentication.md#authenticating-your-clients).
+The router listens on plain HTTP. For TLS termination, and also for client authentication and rate limiting, put a reverse proxy in front (NGINX, HAProxy, or your cloud load balancer). See [Authentication → Authenticating your clients](../configuration/authentication.md#authenticating-your-clients).
 
 ## CORS, auth, rate limiting
 
@@ -127,4 +127,14 @@ limiting** are not built into the router. Put a reverse proxy in front for those
 
 ## Forwarded client IP
 
-The router honours `X-Forwarded-For`. If you put a proxy in front, set the header upstream, and the router uses it for IP-based logic (rate limiting, audit logs).
+HTTP listeners accept `X-Forwarded-For` as the client IP without validating it. It is used for upstream IP forwarding when `ip-forwarding` is on, and in some log lines; it does not provide client rate limiting or an audit log. Configure your proxy to replace untrusted forwarded headers.
+
+Two WebSocket limits read the client from `X-Forwarded-For`: the per-client connection limit (`--limit-parallel-websocket-connections-per-ip`) and the per-client cap on XRP Ledger subscriptions. Both trust the header only from the proxies listed in `--websocket-trusted-proxies`, by default loopback and the private ranges:
+
+- A connection from a trusted proxy is counted against the first address, read from the right of the header, that is not a trusted proxy.
+- Any other connection is counted against its own address.
+- Entries to the left of that address are the client's own claims and are never read, and neither is its `User-Agent`.
+- The header's lines are read in order as one list, so a proxy that adds its own `X-Forwarded-For` line instead of appending to the one it received is read too.
+- If the walk reaches an entry that is not an IP address, or runs out of entries, the connection is counted against the last address it read.
+
+List only proxies that append to `X-Forwarded-For` the address they received the request from. If a CDN sits in front of your gateway, add its ranges, or every client behind one CDN edge shares one connection allowance and one subscription cap.
