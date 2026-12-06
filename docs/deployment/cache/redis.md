@@ -269,13 +269,6 @@ Keeping `cache-be:` in place next to `resp-cache:` is intended: it is the rollba
 
 ## Caveats
 
-- **The fleet chain-tracker gate isn't carried over.** The per-endpoint gate lets pods
-  reuse each other's successful upstream polls. It is a sidecar RPC backed by a dedicated
-  store on the cache server, not a cache-engine behaviour. So it does not pass through the
-  key/value interface this backend implements. A router on the RESP backend logs a warning
-  once per listen endpoint and **polls locally**. Everything else the sidecar caches works
-  the same: relay entries, chain tip, shared-state seen-block, block-hash→height. If you
-  need the peer gate, stay on the sidecar.
 - **Sentinel data-node password-file rotation** applies on new connections, not in place. Sentinel control-plane credential rotation requires a restart. See
   [Credential rotation](#credential-rotation).
 - **`read-addresses` selects an endpoint, not a replica role.** See
