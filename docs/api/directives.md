@@ -35,7 +35,7 @@ router-select-provider: <upstream-name>
 
 This header **pins** the request to one named upstream. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, the request fails with it: no retry or hedge goes to another node. Add `router-select-provider-allow-retry: true` to let [failover](../configuration/failover/index.md) policies apply to the rest of the pool after the named upstream fails.
 
-The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked. A name the router has no node for is refused with HTTP 400 and `Selected provider is not configured` (gRPC `INVALID_ARGUMENT`).
+The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked. A busy pinned node ends it at once too, with `Selected provider cannot be retried`. A name the router has no node for is refused with HTTP 400 and `Selected provider is not configured` (gRPC `INVALID_ARGUMENT`).
 
 !!! note "A pinned request is never answered from the cache, and never fills it"
     The router does not read the response cache for a request that carries

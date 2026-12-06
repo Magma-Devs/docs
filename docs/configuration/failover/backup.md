@@ -143,23 +143,26 @@ Things to know about this setup:
 
 The reply depends on whether any node answered:
 
-- **A node answered.** The caller gets that node's answer as is: its HTTP status, its body byte for byte, and its `Content-Type`. The router adds nothing to the body. The request id is in the `Router-Guid` header.
-- **No node answered.** The router replies with its own error: `502` or `504`, or `500` for a write whose outcome is unclear. The request id is in the `Router-Guid` header and also in the body, at `error.data.guid`.
+- **A node answered.** The caller gets that node's answer as is: its HTTP status, its body, and its `Content-Type`. The router adds nothing to the body. The request id is in the `Router-Guid` header.
+- **No node answered.** The router replies with its own error: `502` or `504`. The request id is in the `Router-Guid` header and also in the body, at `error.data.guid`.
+- **A write that no node served.** On JSON-RPC and Tendermint RPC, the reply can differ from a read's. See the write rows in the table.
 
 Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. The exception is a request that reached no node at all, such as `No pairings available.`: it carries **no `Router-*` headers**, and its request id is only in the body.
 
-These are JSON-RPC replies. REST and Tendermint RPC return the same statuses and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format.
+These are JSON-RPC replies. REST, Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. For a write, the write rows differ by interface.
 
 | Situation | HTTP status | Body |
 |---|---|---|
 | every node answered with a node error inside HTTP 200 | `200` | the node's error, unchanged. `router-identified-node-error: true` |
 | every node answered with an HTTP error status, such as `500` or `503` | the node's status | the node's body as is, whether JSON, HTML or empty |
 | every node was rate-limited (`429`) | `429` | the node's body as is. The node's `Retry-After` is not forwarded |
-| some nodes were rate-limited and the others answered with an error status | the error status | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503` |
+| some nodes were rate-limited and the others answered with an error status | the error status, or `429` when the others answered `401`, `402` or `403` | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503`. A rate limit beats a refusal of the router's key: one `429` next to a `403` is the `429` |
 | every node refused or dropped the connection | `502` | `no answer from upstream: <cause>` |
 | no node answered before the budget ended | `504` | `no answer from upstream within <budget>` |
-| a write that may have reached a node, with no clear answer (the node was silent, the connection broke after the send, or a gateway in front of the node answered `502` or `504`) | `500` | `transaction status unclear: …`. The write may already be on chain, so check before you resend it |
-| a write that every node answered, for example with `503` or `429` | the node's status | the node's answer as is, the same as for a read |
+| a JSON-RPC or Tendermint RPC write that may have reached a node: a node was silent, the connection broke after the send, or the answer was a `5xx`, a `429` or not JSON-RPC at all | `200` | the router's error `-32096` (`OUTCOME_UNKNOWN`): `Status unknown - this transaction may have been broadcast. …`, with `Router-Write-Outcome: unknown` and, when the router can compute it, `Router-Tx-Hash`. Look the transaction up before you sign a new one |
+| a JSON-RPC or Tendermint RPC write that every node refused with `401`, `402` or `403` | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
+| a JSON-RPC or Tendermint RPC write that never left the router: no node could be selected, the pinned node cannot be asked, or every connection was refused | `200` | the router's error, for example `No provider answered - this transaction was not sent.`, with `Router-Write-Outcome: not_sent` |
+| a REST write that may have reached a node, with no clear answer (the node was silent, the connection broke after the send, or a gateway in front of the node answered `502` or `504`) | `500` | `transaction status unclear: …`. The write may already be on chain, so check before you resend it |
 | no node could be selected at all | `500` | `No pairings available.`, no `Router-*` headers |
 | an add-on no node declares | `500` | `No Providers For Addon …`, no `Router-*` headers |
 | an extension no node can serve (`router-extension: archive`) | `200` | an ordinary node's answer, with `Router-Extension-Unavailable` |
@@ -172,7 +175,7 @@ Before it gives up on blocked nodes, the router lends one switched-off URL to th
 
 ### Pinning
 
-[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked or busy, the request fails the same way, and no other node is tried. A name the router has no node for gets `400` and `Selected provider is not configured`.
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked, the request fails the same way, and no other node is tried. If it is busy, the request also fails at once, with `Selected provider cannot be retried`. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A name the router has no node for gets `400` and `Selected provider is not configured`.
 
 What happens once the named primary is asked depends on the headers:
 
