@@ -134,7 +134,7 @@ Once an attempt has gone to an archive node, the request is never downgraded. If
 
 Things to know about this setup:
 
-- **The router adds `archive` only when it can read the block.** Methods that name a block or transaction by hash, such as `eth_getTransactionReceipt` or `debug_traceTransaction`, and [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898) block objects are not routed to archive automatically. Send `router-extension: archive` for those.
+- **The router adds `archive` only when it can read the block.** Methods that name a block or transaction by hash, such as `eth_getTransactionReceipt` or `debug_traceTransaction`, and [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898) `{"blockHash": …}` block objects are not routed to archive automatically. Send `router-extension: archive` for those.
 - **An archive backup still takes ordinary failover traffic.** When every primary is out, a plain request can be served by any backup, including the archive one. For an add-on collection such as `debug` you can prevent that with `standalone-addons: true` on the URL: that URL then serves only its add-ons. `standalone-addons` has no effect on `archive`, because `archive` is an extension of the normal API rather than a separate set of methods.
 - **Check that the backup passed its checks.** Backups are verified at startup the same way primaries are, add-on by add-on. A backup that fails its `archive` or `debug` check does not serve that add-on. Run `smartrouter health <config> --include-backup` (without `--include-backup`, `health` checks primaries only).
 - **When no node in either tier declares an add-on**, a request for it fails with `No Providers For Addon` and no node is contacted. When no node declares the `archive` extension, the request is served by an ordinary node, and a caller who asked for it with `router-extension` gets `Router-Extension-Unavailable: archive` on the reply.
@@ -232,7 +232,7 @@ Put your own nodes under `direct-rpc` and the paid provider under `backup-direct
 Declare `archive` (and `debug`, `trace`) only on the backup's URL, as in [Methods only a backup serves](#methods-only-a-backup-serves). Do **not** set `archive` on a primary that is pruned. Then:
 
 - Deep-block reads and `router-extension: archive` requests go to the backup, and nothing else does while your primaries are healthy.
-- Send `router-extension: archive` for by-hash methods and EIP-1898 block objects.
+- Send `router-extension: archive` for by-hash methods and EIP-1898 `{"blockHash": …}` block objects.
 - Run `smartrouter health <config> --include-backup` after a deploy, and confirm the backup passed its `archive` check.
 
 ## Observability
