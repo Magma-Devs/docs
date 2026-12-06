@@ -102,7 +102,7 @@ node's consecutive-failure count (see [`--bench-after`](cli.md)).
 | Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
 | Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
 | Body says the block is beyond the node's head (`larger than the current largest block`, `requested block height is bigger then the chain length`) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 400 whose message is nodeos's `Unknown Block`, the whole message (EOS). A 400 whose message only contains those words is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 400 whose message is nodeos's `Unknown Block`, the whole message (EOS, and any chain in the `Unknown` [family](#chain-families)). A 400 whose message only contains those words is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `is not available, lowest height` (Cosmos, pruned height) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
 | 500 with `unable to retrieve header and parent` (Substrate sidecar, unknown block) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
