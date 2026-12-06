@@ -97,7 +97,8 @@ every request through them fails.
   headers.
 - The client's IP is not sent. `ip-forwarding` has no effect on gRPC.
 - A header value gRPC cannot send (a byte outside printable ASCII, on a key that does
-  not end in `-bin`) is refused with `UNKNOWN` before any node is called.
+  not end in `-bin`) is refused with `INVALID_ARGUMENT` and
+  `gRPC header "<name>" has a value gRPC cannot send` before any node is called.
 - On a stream, none of your metadata goes to the node. The URL's auth headers still do.
 
 **From the node to you:**
@@ -382,15 +383,20 @@ When the router speaks for itself, you get one of these statuses.
 | `UNAVAILABLE` (14), `no provider answered the request` | No node answered: none could be reached, or each connection broke before the node's status came back. A write gets this only when no node can have received it (see [Writes](#writes)). |
 | `DEADLINE_EXCEEDED` (4), message starting with `no provider answered within` | No node answered a read, and an attempt timed out. A write that timed out gets `UNKNOWN` instead (see [Writes](#writes)). |
 | `UNKNOWN` (2), message starting with `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast` | A `BroadcastTx`, `ExecuteTransaction` or `SendBlockItem` that no node accepted and that may have run. See [Writes](#writes). |
-| `UNKNOWN` (2), message `Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}` | Any other failure, for example a request refused before any node is called (such as a header value gRPC cannot send), another write whose outcome is unclear, or a failed cross-validation. Any router headers, for example the cross-validation ones, come as trailers. |
+| `INVALID_ARGUMENT` (3), message `gRPC header "<name>" has a value gRPC cannot send` | A header the router forwards has a value gRPC cannot send (see [Metadata](#metadata)). No node is asked. Fix the header. The request id is in the `router-guid` trailer. |
+| `INVALID_ARGUMENT` (3), message naming the cross-validation header, for example `invalid cross-validation max-participants: must be a positive integer` | A `router-cross-validation-max-participants` or `router-cross-validation-agreement-threshold` value the router cannot use. The messages are [listed below](#refusals-the-router-answers-in-its-own-words). No node is asked. Fix the header. The request id is in the `router-guid` trailer. |
+| `UNKNOWN` (2), message the router's own sentence for the refusal, for example `Selected provider not available` | The router refused the request itself for one of the [reasons below](#refusals-the-router-answers-in-its-own-words). The request id is in the `router-guid` trailer. |
+| `UNKNOWN` (2), message `cross-validation failed: insufficient successful responses` or `cross-validation failed: successful responses did not reach a diverse quorum` | A cross-validated call whose answers did not settle it. `router-cross-validation-failure-reason` gives the reason. The request id is in the `router-guid` trailer. |
+| `UNKNOWN` (2), message starting with `transaction status unclear` | Any other write whose outcome is unclear (see [Writes](#writes)). The request id is in the `router-guid` trailer. |
+| `UNKNOWN` (2), message `the router could not complete the request` | Any other failure. The reason is in the router's log, under the request id in the `router-guid` trailer. |
 | `INTERNAL` (13), `the router failed to handle the request` | The router failed while it handled the call. The details are in the router's log, under the request id. |
 | `UNAVAILABLE` (14), `unable to get method name` | The method name could not be read |
 | `UNAVAILABLE`, `INVALID_ARGUMENT`, `UNIMPLEMENTED` or `RESOURCE_EXHAUSTED` | A stream could not start, or the router gave up a stream. See [Streaming](#streaming). |
 | `CANCELED`, `DEADLINE_EXCEEDED` | You cancelled a stream, or its deadline passed |
 
 The `INVALID_ARGUMENT`, `UNIMPLEMENTED`, not-sent, no-answer and `INTERNAL` replies, and a
-stream that could not start, carry the request id in the `router-guid` trailer. `Error_GUID`
-matches the `Router-Guid` header.
+stream that could not start, carry the request id in the `router-guid` trailer. On these
+replies, the router's own headers, for example the cross-validation ones, come as trailers.
 
 A node's error reaches you as the node sent it: the same status code, message and status
 details, for example a `google.rpc.BadRequest` that names the field that is wrong, with
@@ -404,6 +410,43 @@ On `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED`, which are ab
 router's own account at the node, it also masks the account the details name, such as a
 project number, a consumer id or an account email. A detail the router cannot read
 passes as the node sent it when it holds no secret, and is left out when it does.
+
+### Refusals the router answers in its own words
+
+These messages name the refusal and nothing else: no node's name and no address. A url or
+IP address in one is written `[address]`.
+
+| Message | When |
+| --- | --- |
+| `No pairings available.` | No node can take the request. |
+| `No Providers For Addon` | The method needs an add-on that no node serves. |
+| `Selected provider not available` | `router-select-provider`, or with `--shared-state` a sticky session's binding, names a node the router cannot use for the request: a backup, a blocked node, or one that does not serve the request. |
+| `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case. |
+| `Selected provider cannot be retried` | The pinned node is busy. |
+| `Sticky session provider cannot be retried` | The sticky session's node already failed this request. |
+| `Sticky session provider cannot take this request; a sticky request is not served by another provider` | The sticky session's node is busy. |
+| `pinned provider is too far behind the chain tip; a pinned request is not served by another provider` | The pinned node is too far behind the chain tip for the request. |
+| `requested cross-validation maxParticipants exceeds available candidate endpoints` | Cross-validation asks for more participants than there are nodes for the request. |
+| `cross-validation minGroups exceeds available distinct candidate provider groups` | Cross-validation asks for more groups than the nodes for the request span. |
+| `per-group cross-validation requires maxParticipants >= minGroups * agreementThreshold` | A per-group policy whose participants cannot hold the agreement threshold in each group. |
+| `per-group cross-validation: too few candidate groups have enough providers to each reach the agreement threshold` | Too few groups have enough nodes to reach the agreement threshold on their own. |
+| `insufficient sessions for cross-validation consensus` | Fewer nodes could take the call than the agreement threshold. |
+| `insufficient sessions for cross-validation consensus after consistency filter` | The same, once the nodes behind the chain tip are skipped. |
+| `insufficient provider groups for cross-validation after consistency filter (insufficient-groups)` | Too few groups are left once the nodes behind the chain tip are skipped. |
+| `all endpoints failed consistency pre-validation` | Every node picked for a cross-validated call is behind the chain tip. |
+
+The cross-validation refusals also carry `router-cross-validation-status: failed` and
+`router-cross-validation-failure-reason` (`insufficient-capacity` or `insufficient-groups`)
+as trailers.
+
+A cross-validation header the router cannot use gets `INVALID_ARGUMENT` with one of these
+messages:
+
+- `invalid cross-validation max-participants: must be a positive integer`
+- `cross-validation max-participants header is required when using cross-validation`
+- `invalid cross-validation agreement-threshold: must be a positive integer`
+- `cross-validation agreement-threshold header is required when using cross-validation`
+- `cross-validation agreement-threshold cannot be greater than max-participants`
 
 ## Example requests and replies
 
@@ -507,4 +550,21 @@ grpcurl -plaintext -H 'router-select-provider: no-such-node' \
 ERROR:
   Code: InvalidArgument
   Message: Selected provider is not configured
+```
+
+**A pin on a node the router cannot use.** The refusal arrives as `UNKNOWN`, with the
+router's sentence for it. The request id is in the `router-guid` trailer.
+
+```text
+ERROR:
+  Code: Unknown
+  Message: Selected provider not available
+```
+
+**A cross-validation header the router cannot use.**
+
+```text
+ERROR:
+  Code: InvalidArgument
+  Message: invalid cross-validation max-participants: must be a positive integer
 ```
