@@ -260,6 +260,24 @@ When cross-validation runs, the router also returns `router-cross-validation-sta
 
 A failed quorum also returns `router-cross-validation-plurality-size` and `router-cross-validation-plurality-providers`. They show how many providers returned the most common response, and which ones (sorted, comma-separated). The providers list is empty on a tie. The size is `0` when no non-empty response arrived. These headers name who came closest, not who was right, so `router-cross-validation-disagreeing-providers` still lists every provider that answered. A structural `insufficient-capacity` / `insufficient-groups` failure queries no provider and returns neither header.
 
+### Upstream response headers
+
+The headers above are the router's own. An upstream node's response headers are not passed
+through. The reply keeps only what a client needs to decode the body (`Content-Type`,
+`Content-Encoding`) and the headers the chain's spec declares in the reply direction for
+that API interface. For example, a Cosmos chain's REST and gRPC replies keep its
+block-height header (`x-cosmos-block-height`), and every Aptos route keeps Aptos's
+ledger-state headers (`x-aptos-chain-id`, `x-aptos-ledger-version`,
+`x-aptos-ledger-timestampusec`, `x-aptos-epoch`, `x-aptos-ledger-oldest-version`,
+`x-aptos-block-height`, `x-aptos-oldest-block-height`, `x-aptos-cursor`). A vendor's edge and
+product headers (`server`, `cf-ray`, its CORS policy, cookies, quota counters) are dropped,
+and so is any header an upstream sends under a router-owned name. When the router returns a
+node's `429`, it carries the node's status and body but not its `Retry-After`: the router
+reads that header to decide how long to
+[hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and does not
+forward it. The `Date` header is the router's own. A cached reply is filtered the same way
+when it is served, from either cache tier.
+
 ## Operator restrictions
 
 Smart Router honours the request directives above as a fixed set. There is no per-header, server-side setting to disable one directive, such as node pinning. The only restriction an operator can configure is **cross-validation policy**: an operator can mandate, cap, or forbid cross-validation per `(chain, interface, method)` in the config file. See [Cross-validation](../configuration/failover/cross-validation.md) and [the config file](../configuration/config-file.md#cross-validation).
