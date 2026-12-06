@@ -15,10 +15,10 @@ The `router-*` and `Router-*` header names on this page are available from v1.7.
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream. The cache is still checked first. |
+| `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream. The cache is neither read nor written. |
 | `router-select-provider-allow-retry` | `true` lets [failover](../configuration/failover/index.md) policies use the rest of the pool after the [pinned](#pin-to-a-specific-node) upstream fails. |
-| `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. |
-| `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). |
+| `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. The cache is neither read nor written. |
+| `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). The cache is not read. |
 | `router-extension` | [Force an extension](#override-the-extension) such as `archive`. |
 | `router-force-cache-refresh` | [Bypass the cache](#force-a-cache-refresh) and refresh the entry. |
 | `router-relay-timeout` | [Override the per-attempt timeout](#override-the-per-attempt-timeout) (Go duration). |
@@ -37,16 +37,19 @@ This header **pins** the request to one named upstream. It skips the QoS optimiz
 
 The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked. A name the router has no node for is refused with HTTP 400 and `Selected provider is not configured` (gRPC `INVALID_ARGUMENT`).
 
-!!! warning "The cache answers first - a pinned request may never reach the named node"
-    The router checks the response cache **before** node selection runs, and pinning does
-    *not* bypass it. For a cacheable method with a warm cache entry, the response carries
-    `Router-Provider-Address: Cached` and the router never contacts the named node. This is
-    true even when that node is unreachable.
+!!! note "A pinned request is never answered from the cache, and never fills it"
+    The router does not read the response cache for a request that carries
+    `router-select-provider`, so the named node answers it, or the request fails (with
+    `router-select-provider-allow-retry: true`, a retry can go to another node). The answer
+    is not written to the cache either: the caller asked
+    for that node's view, and the cache holds the chain's answer. The same holds for
+    [`router-stickiness`](#keep-a-session-on-one-node). A request that only excludes nodes
+    with [`router-providers-block`](#steer-node-selection) skips the read too, and its answer
+    is written.
 
-    So a pinned request is **not a node health check**. For any cacheable method (and most
-    reads are cacheable), you cannot tell an unreachable node from a healthy one: you get
-    HTTP 200 and a real answer in both cases. When the point of the request is the *node*
-    and not the data, pair the pin with [`router-force-cache-refresh`](#force-a-cache-refresh).
+    On v1.6.7 and earlier, the cache was read first: a pinned request with a warm entry was
+    answered from the cache and never reached the named node, even when that node was
+    unreachable. On v1.7.1 and earlier, the pinned node's answer was still written to the cache.
 
 !!! warning "`Router-Provider-Address` is a response header, not a request directive"
     To pin a request, send **`router-select-provider`**. The router only sends
@@ -65,18 +68,10 @@ curl -X POST http://127.0.0.1:3360 \
 
 To pin a gRPC call, send the same header as call metadata. See [Over gRPC](#over-grpc).
 
-To reach the node itself, also send `router-force-cache-refresh`, so the cache cannot answer
-in the node's place. Do this for a health check, or to compare two nodes on the same query:
-
-```bash
-curl -X POST http://127.0.0.1:3360 \
-  -H 'Content-Type: application/json' \
-  -H 'router-select-provider: my-eth-upstream-1' \
-  -H 'router-force-cache-refresh: true' \
-  -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
-```
-
-If the node is unreachable, the request then fails with an error instead of returning a cached answer.
+Because only the named node answers, a pinned request also checks that node. Use it for a
+health check, or to compare two nodes on the same query. If the node is unreachable, the
+request fails with an error instead of returning a cached answer. Do not add
+`router-select-provider-allow-retry` to such a check: with it, a retry can go to another node.
 
 !!! note "A pinned write goes to the pinned node only"
     A write, such as `eth_sendRawTransaction`, is normally sent to every node at once, so one
@@ -121,7 +116,7 @@ This header bypasses the cache for this request. The relay goes upstream, and th
 
 The header's **presence** triggers the refresh, not its value. `router-force-cache-refresh: false` (or any other value) still forces it. Send the header only when you want a refresh.
 
-**When to use:** a known-stale entry, a suspected reorg, a check after a deploy, and any request whose purpose is to reach a *specific node* and not to get data (see [the pin caveat](#pin-to-a-specific-node)).
+**When to use:** a known-stale entry, a suspected reorg, or a check after a deploy. A request that names, keeps or excludes a node already skips the cache (see [the pin note](#pin-to-a-specific-node)).
 
 ```bash
 curl -X POST http://127.0.0.1:3360 \
@@ -169,8 +164,8 @@ router-providers-block: my-eth-upstream-3,my-eth-upstream-4
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | Pin this request to one named node (see [Pin to a specific node](#pin-to-a-specific-node)). A cache hit still answers before selection runs. |
-| `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. |
+| `router-select-provider` | Pin one named node for this request (the [pin](#pin-to-a-specific-node) header). The cache is neither read nor written. |
+| `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. The cache is not read, so an answer an excluded node gave earlier is never returned from it. |
 
 You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. The router never falls back to a node you excluded.
 
@@ -246,7 +241,7 @@ Smart Router adds metadata to every response about how the relay was served. The
 
 | Header | Meaning |
 |---|---|
-| `Router-Provider-Address` | The node that finally served the response. When the request was retried or hedged, it is a comma-separated list of every node asked, in the order they were asked, with the node whose answer was returned last. The literal value **`Cached`** means the [cache](../deployment/cache/index.md) answered and the router contacted *no* node, even when the request named one with `router-select-provider`. No header marks a [backup](../configuration/failover/backup.md). Compare the names with your `backup-direct-rpc` list. |
+| `Router-Provider-Address` | The node that finally served the response. When the request was retried or hedged, it is a comma-separated list of every node asked, in the order they were asked, with the node whose answer was returned last. The literal value **`Cached`** means the [cache](../deployment/cache/index.md) answered and the router contacted *no* node. A request that carries `router-select-provider`, `router-stickiness` or `router-providers-block` is never answered from the cache, so it never reads `Cached`. No header marks a [backup](../configuration/failover/backup.md). Compare the names with your `backup-direct-rpc` list. |
 | `Router-Retries` | Number of attempts after the first, retries and hedges alike, including a hedge still running when the reply was built. Absent when `0`. Always `0` for a write, which goes to several nodes at once by design. |
 | `Provider-Latest-Block` | Latest block the serving node reported. |
 | `router-hedge-triggered` | `true` when the router sent a parallel [hedged](../configuration/failover/hedge.md) attempt for this request. Absent otherwise; never `false`. |
