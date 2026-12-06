@@ -1,6 +1,6 @@
 ---
 title: "Authentication"
-description: "Secure your Smart Router endpoints with authentication and access control."
+description: "Authenticate Smart Router to upstream nodes and keep credentials out of committed YAML. Put client authentication in a proxy."
 ---
 
 # Authentication
@@ -103,10 +103,8 @@ node-urls:
 
 Smart Router does not authenticate inbound client requests, enforce API keys, or
 rate-limit per client in v1. It leaves these to the edge on purpose. Put NGINX, a
-cloud load balancer, or an API gateway in front to handle client auth, CORS, and rate
-limiting. Behind a proxy, the router does honour `X-Forwarded-For` for IP-based logic. The
-per-client WebSocket connection limit reads it only through trusted proxies; see
-[Forwarded client IP](../api/url.md#forwarded-client-ip).
+cloud load balancer, or an API gateway in front to handle client auth and rate
+limiting. The router uses `X-Forwarded-For` for upstream forwarding when `ip-forwarding` is on and in some log lines, not HTTP client rate limiting or an audit log. The per-client WebSocket connection limit reads it only through trusted proxies; see [Forwarded client IP](../api/url.md#forwarded-client-ip). Router CORS is configured with `--cors-*` flags.
 
 For per-request *behaviour* overrides that clients can send (pinning a node, forcing
 a cache refresh, requesting cross-validation), see [Directives](../api/directives.md).
