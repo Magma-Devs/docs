@@ -147,7 +147,7 @@ The reply depends on whether any node answered:
 - **No node answered.** The router replies with its own error: `502` or `504`. The request id is in the `Router-Guid` header and also in the body, at `error.data.guid`.
 - **A write that no node served.** On JSON-RPC and Tendermint RPC, the reply can differ from a read's. See the write rows in the table.
 
-Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. The exception is a request that reached no node at all, such as `No pairings available.`: it carries **no `Router-*` headers**, and its request id is only in the body.
+Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. A request that reached no node at all, such as `No pairings available.`, carries them too, but has no `Router-Provider-Address`, because no node was asked. Its request id is in the `Router-Guid` header and in the body.
 
 These are JSON-RPC replies. REST, Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. For a write, the write rows differ by interface.
 
@@ -163,8 +163,8 @@ These are JSON-RPC replies. REST, Tendermint RPC and GraphQL return the same sta
 | a JSON-RPC or Tendermint RPC write that every node refused with `401`, `402` or `403` | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
 | a JSON-RPC or Tendermint RPC write that never left the router: no node could be selected, the pinned node cannot be asked, or every connection was refused | `200` | the router's error, for example `No provider answered - this transaction was not sent.`, with `Router-Write-Outcome: not_sent` |
 | a REST write that may have reached a node, with no clear answer (the node was silent, the connection broke after the send, or a gateway in front of the node answered `502` or `504`) | `500` | `transaction status unclear: …`. The write may already be on chain, so check before you resend it |
-| no node could be selected at all | `500` | `No pairings available.`, no `Router-*` headers |
-| an add-on no node declares | `500` | `No Providers For Addon …`, no `Router-*` headers |
+| no node could be selected at all | `500` | `No pairings available.`, with `Router-Guid` and no `Router-Provider-Address` |
+| an add-on no node declares | `500` | `No Providers For Addon …`, with `Router-Guid` and no `Router-Provider-Address` |
 | an extension no node can serve (`router-extension: archive`) | `200` | an ordinary node's answer, with `Router-Extension-Unavailable` |
 
 Before it gives up on blocked nodes, the router lends one switched-off URL to the request as a last chance: blocked primaries first, then blocked backups. So when everything is blocked, the caller usually gets that node's own answer or error rather than `No pairings available.`.
