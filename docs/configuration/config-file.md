@@ -151,7 +151,7 @@ direct-rpc:
 
 #### How `addons` apply
 
-Each URL's `addons` cover that URL only. A request for an add-on method, or a read of a block old enough to need `archive`, goes to an `http(s)://` URL that lists it. [Methods only a backup serves](failover/backup.md#methods-only-a-backup-serves) explains what happens when no URL does. A `ws(s)://` URL carries only subscriptions, and the router can send a subscription to any `ws(s)://` URL of the chain and interface whatever its `addons`, so it needs none. The exception is a node that serves only an add-on, set with `standalone-addons` (for example an EVM node for Acala's `evm` add-on): give its `ws(s)://` URL the same `addons` and `standalone-addons: true`. Otherwise the router checks that URL against the base collection, which the node does not serve, and refuses it.
+Each URL's `addons` cover that URL only. A request for an add-on method, or a read of a block old enough to need `archive`, goes to an `http(s)://` URL that lists it. [Methods only a backup serves](failover/backup.md#methods-only-a-backup-serves) explains what happens when no URL does. A `ws(s)://` URL carries only subscriptions, and the router can send a subscription to any `ws(s)://` URL of the chain and interface whatever its `addons`, so it needs none. The exception is a node that serves only an add-on, set with [`standalone-addons`](#standalone-addons-a-url-that-serves-only-its-add-ons) (for example an EVM node for Acala's `evm` add-on): give its `ws(s)://` URL the same `addons` and `standalone-addons: true`. Otherwise the router checks that URL against the base collection, which the node does not serve, and refuses it.
 
 Those two fields get the URL admitted. They do not keep other subscriptions off it, because subscription routing ignores `standalone-addons` as it ignores `addons`: on Acala, a Substrate subscription such as `chain_subscribeNewHeads` can be sent to the EVM node's `wss://` URL, and an `eth_subscribe` to the Substrate node's. An add-on's own subscriptions, such as `debug_subscribe` on ETC, can likewise go to any `ws(s)://` URL of the chain and interface. A node that answers that it has no such method costs that subscribe one attempt, and the router tries the next `ws(s)://` URL, up to [`--set-relay-retry-limit`](../reference/cli.md#retry-timeout-failover) more times. A subscribe fails only when each attempt it gets lands on a node without the method.
 
@@ -181,6 +181,8 @@ from ordinary traffic, or a transaction-submit service your spec defines as an a
   never from the chain's normal API, which the URL may not serve.
 - Ignored, with a warning at startup, when `addons` lists no add-on: empty, or only
   extensions such as `archive`.
+- On a `ws(s)://` URL it decides which checks the URL must pass, not which
+  subscriptions it gets. See [How `addons` apply](#how-addons-apply).
 
 ### `accept-encoding` - compressed upstream replies
 
