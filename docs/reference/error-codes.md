@@ -413,16 +413,23 @@ has a `raw_log`:
 | `sdk` / 21 (transaction too large) | `CHAIN_TX_TOO_LARGE` |
 | Any other code, or a module's own codespace | `CHAIN_TX_REJECTED` |
 
+A reply with a block `height` above `0` (`BROADCAST_MODE_BLOCK`, served before Cosmos SDK
+v0.47) is not a refusal, whatever its `code`: the transaction ran, and the code is its outcome.
+
 As on the XRP Ledger, this matters for writes. A broadcast goes to every upstream and
 the caller gets the first acceptance, so a refusal that arrives first, such as one
 from a node that already has the transaction, does not end the broadcast. When every
 node refuses, the caller gets the first refusal unchanged, with HTTP 200 and
-`lava-identified-node-error: true` (see
+`router-identified-node-error: true` (see
 [Response headers](../api/directives.md#response-headers)). A refusal is
 non-retryable and is **not** charged against the node that sent it: it is about the
-transaction, and every node would say the same.
+transaction or the chain, not the node's health.
 
-Only the broadcast is read this way.
+Tendermint RPC `broadcast_tx_sync` and `broadcast_tx_commit` (its `check_tx`), and gRPC
+`BroadcastTx`, are read the same way, with the same codes. Only these broadcasts are read this
+way. A transaction read back later, such as `GET /cosmos/tx/v1beta1/txs/{hash}`, is an ordinary
+answer even when its `code` is not `0`, and so is a `broadcast_tx_commit` whose `tx_result`
+failed: that transaction ran.
 
 ---
 
