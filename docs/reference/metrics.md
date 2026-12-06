@@ -332,8 +332,8 @@ the router logs a warning that names it.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_provider_verification_failed` | Gauge | `spec`, `apiInterface`, `provider`, `tier`, `scope`, `service`, `check`, `severity` | One series per check an upstream is failing, while the router keeps something switched off for it or the check is a `Warning`. The value is the unix time, in seconds, the failure started. The series is removed when the check passes again. |
-| `smartrouter_provider_verification_check_failures_total` | Counter | as `smartrouter_provider_verification_failed` | Failed check runs, one per run, including a first failure the router forgives (see below). A retry counts only the checks it ran. A run the upstream answered with a rate limit decided nothing and is not counted, and neither is `missing-url`, which runs nothing. |
+| `smartrouter_provider_verification_failed` | Gauge | `spec`, `apiInterface`, `provider`, `tier`, `scope`, `service`, `check`, `severity` | One series per check an upstream is failing, while the router keeps something switched off for it or the check is a `Warning`. The value is the unix time, in seconds, the failure started. For a node url or an upstream taken out at a re-check, that is the run that took it out, the second in a row (see below). The first failed run shows only in [`/debug/verification`](#verification-state-on-the-debug-server), as its retry's `pendingSince`. The series is removed when the check passes again. |
+| `smartrouter_provider_verification_check_failures_total` | Counter | as `smartrouter_provider_verification_failed` | Failed check runs, one per run, including a first failure the router forgives (see below). A retry counts only the checks it ran. A run the upstream answered with a rate limit decided nothing and is not counted. Neither is `missing-url` nor `not-run`, because neither ran a check. |
 
 | Label | Values |
 | --- | --- |
@@ -351,7 +351,7 @@ the router logs a warning that names it.
 | `latest-block` | A check needs the url's latest block, and reading it failed. |
 | `unsupported-addon` | The node url names an add-on the chain's spec does not define. The router ignores that name, and the url serves the rest. The series carries the name as `service`. Only a url that serves its add-ons alone (`standalone-addons`) and names no add-on the spec defines is refused whole, as `unknown`, because it has nothing left to serve. |
 | `missing-url` | Always `service="websocket"`, `scope="service"`, `PartialFail`: the upstream has no ws(s) url on a chain with subscriptions. It serves everything else over http. Nothing ran and no retry is scheduled, because only a config change can fix it. The gauge shows it, the counter never does. |
-| `not-run` | The check never started, because the upstream's checks ran out of time first. It says nothing about the check itself. |
+| `not-run` | The check never started, because the upstream's checks ran out of time first. It says nothing about the check itself, so it takes away nothing that was serving: an upstream that serves keeps its place, an add-on keeps the result of the run before, and an upstream out of rotation keeps the check it last failed. At startup, a node url whose basic checks did not run is refused, and an add-on whose check did not run is served unchecked. |
 | `rate-limited` | The upstream has been out since startup, and so far it has only answered with rate limits. The gauge shows it, the counter never does. |
 | `unknown` | No check is named for the failure: the upstream is out of rotation with no check on record, or a url was refused for a reason no check names, such as a `standalone-addons` url left with nothing to serve. |
 
@@ -384,7 +384,8 @@ When a series appears and when it clears:
 - **An add-on or extension** is switched off at its first failed run. **A node url or an
   upstream that was serving** is taken out only after two runs in a row find it failing: the
   first, then the retry of what failed, about 30 seconds later, or the epoch if it comes first.
-  A retry that keeps the failing result without running that check again does not count. The
+  A retry that keeps the failing result without running that check again does not count, and
+  neither does a run whose failing checks ran out of time before they started (`not-run`). The
   counter shows both runs. The gauge shows the failure from the second run on.
 - **A series clears** at the first retry or epoch that finds the check passing. After the node
   recovers, that takes at most the check's current wait: in a long outage,
