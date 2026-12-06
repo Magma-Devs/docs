@@ -93,6 +93,7 @@ Because the tier is chosen per request, traffic returns to a primary as soon as 
 | its URLs were switched off after repeated failures | the background prober (every `--probe-loop-interval`, default `5s`) switches a URL back on after 3 healthy probes in a row. The URL then gets a short trial: 3 new failures switch it off again, not another 50 |
 | it was rate-limited | when the hold-off expires (30 seconds at first, doubling for repeated `429`s), or as soon as it answers a request |
 | it was behind the tip | when its block moves forward |
+| it failed a spec check | when a retry finds the checks it failed passing. The first retry comes 30 seconds after the failure, and the wait doubles on each failed retry, up to 15 minutes (`--verification-retry-delay`, `--verification-retry-max-delay`). See [Spec verification failures](../../reference/metrics.md#spec-verification-failures) |
 
 At each epoch boundary (`--epoch-duration`, default `15m`) the router re-checks every node. A blocked node is let back in only when its probe passes.
 
@@ -142,23 +143,26 @@ Things to know about this setup:
 
 The reply depends on whether any node answered:
 
-- **A node answered.** The caller gets that node's answer as is: its HTTP status, its body byte for byte, and its `Content-Type`. The router adds nothing to the body. The request id is in the `Router-Guid` header.
-- **No node answered.** The router replies with its own error: `502` or `504`, or `500` for a write whose outcome is unclear. The request id is in the `Router-Guid` header and also in the body, at `error.data.guid`.
+- **A node answered.** The caller gets that node's answer as is: its HTTP status, its body, and its `Content-Type`. The router adds nothing to the body. The request id is in the `Router-Guid` header.
+- **No node answered.** The router replies with its own error: `502` or `504`. The request id is in the `Router-Guid` header and also in the body, at `error.data.guid`.
+- **A write that no node served.** On JSON-RPC and Tendermint RPC, the reply can differ from a read's. See the write rows in the table.
 
 Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. A request that reached no node at all, such as `No pairings available.`, carries them too, but has no `Router-Provider-Address`, because no node was asked. Its request id is in the `Router-Guid` header and in the body.
 
-These are JSON-RPC replies. REST and Tendermint RPC return the same statuses and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format.
+These are JSON-RPC replies. REST, Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. For a write, the write rows differ by interface.
 
 | Situation | HTTP status | Body |
 |---|---|---|
 | every node answered with a node error inside HTTP 200 | `200` | the node's error, unchanged. `router-identified-node-error: true` |
 | every node answered with an HTTP error status, such as `500` or `503` | the node's status | the node's body as is, whether JSON, HTML or empty |
 | every node was rate-limited (`429`) | `429` | the node's body as is. The node's `Retry-After` is not forwarded |
-| some nodes were rate-limited and the others answered with an error status | the error status | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503` |
+| some nodes were rate-limited and the others answered with an error status | the error status, or `429` when the others answered `401`, `402` or `403` | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503`. A rate limit beats a refusal of the router's key: one `429` next to a `403` is the `429` |
 | every node refused or dropped the connection | `502` | `no answer from upstream: <cause>` |
 | no node answered before the budget ended | `504` | `no answer from upstream within <budget>` |
-| a write that may have reached a node, with no clear answer (the node was silent, the connection broke after the send, or a gateway in front of the node answered `502` or `504`) | `500` | `transaction status unclear: …`. The write may already be on chain, so check before you resend it |
-| a write that every node answered, for example with `503` or `429` | the node's status | the node's answer as is, the same as for a read |
+| a JSON-RPC or Tendermint RPC write that may have reached a node: a node was silent, the connection broke after the send, or the answer was a `5xx`, a `429` or not JSON-RPC at all | `200` | the router's error `-32096` (`OUTCOME_UNKNOWN`): `Status unknown - this transaction may have been broadcast. …`, with `Router-Write-Outcome: unknown` and, when the router can compute it, `Router-Tx-Hash`. Look the transaction up before you sign a new one |
+| a JSON-RPC or Tendermint RPC write that every node refused with `401`, `402` or `403` | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
+| a JSON-RPC or Tendermint RPC write that never left the router: no node could be selected, the pinned node cannot be asked, or every connection was refused | `200` | the router's error, for example `No provider answered - this transaction was not sent.`, with `Router-Write-Outcome: not_sent` |
+| a REST write that may have reached a node, with no clear answer (the node was silent, the connection broke after the send, or a gateway in front of the node answered `502` or `504`) | `500` | `transaction status unclear: …`. The write may already be on chain, so check before you resend it |
 | no node could be selected at all | `500` | `No pairings available.`, with `Router-Guid` and no `Router-Provider-Address` |
 | an add-on no node declares | `500` | `No Providers For Addon …`, with `Router-Guid` and no `Router-Provider-Address` |
 | an extension no node can serve (`router-extension: archive`) | `200` | an ordinary node's answer, with `Router-Extension-Unavailable` |
@@ -171,7 +175,7 @@ Before it gives up on blocked nodes, the router lends one switched-off URL to th
 
 ### Pinning
 
-[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked or busy, the request fails the same way, and no other node is tried. A name the router has no node for gets `400` and `Selected provider is not configured`.
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked, the request fails the same way, and no other node is tried. If it is busy, the request also fails at once, with `Selected provider cannot be retried`. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A name the router has no node for gets `400` and `Selected provider is not configured`.
 
 What happens once the named primary is asked depends on the headers:
 
@@ -194,10 +198,14 @@ A [sticky session](../sticky-sessions.md) binds a session to a **primary**. Back
 
 Subscriptions fail over differently from requests:
 
-- **One upstream per subscribe.** A new subscription picks one upstream, primaries first. If it cannot connect to that upstream, the subscribe fails and the client gets the error; the router does not try another node within the same subscribe. Clients should retry a failed subscribe.
-- **Backups only when no primary is registered.** A new subscription goes to a backup only when the router has no primary for the chain in rotation. A primary whose URLs are down at runtime stays in rotation for subscriptions until the next re-check removes it, which takes up to two epochs (30 minutes at the default `--epoch-duration`). Until then new subscriptions keep going to it and fail, while ordinary requests are already served by the backups.
-- **Same upstream for a WebSocket connection.** Later subscriptions on the same WebSocket connection go to the upstream the connection first used, even if it has since gone down. Open a new connection to subscribe elsewhere.
-- **No move back.** A subscription stays on its upstream for its whole life. One opened on a backup does not move to a primary when the primaries recover. If the upstream drops the connection, the router reconnects to the same upstream; if that fails, the subscription ends and the client has to subscribe again.
+- **Failover within a subscribe, up to the retry limit.** A new subscription tries one upstream, primaries first. If that attempt fails, the router tries the next upstream it has not tried for this subscribe: the other primaries, then the backups. It stops at `--set-relay-retry-limit`, as a request does: the first attempt and at most that many more, so up to four upstreams at the default `3`. On a chain with two primaries and one backup, a failure that every node gives, such as each of them refusing the connection, is tried on all three. When every attempt fails, the subscribe fails. An upstream whose connection pool in the router has no room for the subscription (an XRP Ledger upstream whose every connection already carries one) is passed without using up a retry: the router turned the subscription away before contacting the node, so the refusal says nothing about the node.
+- **Upstreams that would refuse come last within rotation (WebSocket).** Two kinds of upstream would refuse a new WebSocket subscription: an XRP Ledger upstream whose connections all carry a subscription (the router opens at most `--websocket-upstream-connections-per-url` connections to one URL, 10 by default, and each XRP Ledger subscription takes one of its own), and a CometBFT upstream that answered `max_subscription_clients N reached`. That CometBFT upstream is held off for new subscriptions only, with the timing of a [rate-limit hold-off](retry.md#rate-limited-upstreams), until it serves a subscribe again; its requests and its head tracking go on. Among the URLs in rotation, such an upstream comes after every one that would take the subscription, the backups included, so a primary tier with no room sends the subscription to a backup with room. When every URL in rotation would refuse, the subscription still goes to one of them: an XRP Ledger upstream turns it away, and a CometBFT upstream is asked and may take it. After such a refusal the router tries only the other URLs in rotation, not the ones out of rotation.
+- **A refusal every node would give ends the subscribe at once.** A node's answer that the request is invalid (invalid params, or a CometBFT subscribe query that does not parse), and a gRPC request the method cannot read (a JSON or binary body the method's input message does not read, or a method that is not server-streaming), are not tried on another upstream. A rate limit is not such a refusal, whatever its code: the next upstream is tried.
+- **A subscribe that submits a transaction goes to one upstream.** A subscription whose params are a signed transaction (a method the spec marks stateful, such as Substrate's `author_submitAndWatchExtrinsic`) moves to another upstream only when the router could not connect to the first. Once the request may have reached a node, it is not sent to a second one. If the upstream later drops the connection, the subscription is not placed again: it ends with a last notification that says its outcome is unknown, and the client checks the transaction itself.
+- **URLs out of rotation last.** A URL the router switched off after errors, or holds out because its latest block stopped moving while the chain went on, is skipped for new subscriptions as it is for requests. A URL that is behind but still moving is not skipped. A WebSocket URL takes no requests, so it is out of rotation when every URL of its upstream that takes requests is. It is used only when no URL in rotation is left, primaries before backups, and there too an upstream that would refuse the subscription comes after one that would not.
+- **The same upstream for a WebSocket connection, while it works.** Later subscriptions on the same WebSocket connection go first to the upstream the connection last subscribed on, unless it is out of rotation while a URL in rotation is left, or it would refuse the subscription (see above). An upstream that fails a subscribe loses that place: no answer came back, or the node's answer was its own fault. A rate limit, a `429` on the connection's upgrade included, keeps it.
+- **How long an attempt can take.** While another upstream is left to try, one that refuses or closes the connection costs one connection attempt. On gRPC, the last attempt waits for its node up to the connection timeout (30 seconds), so a node that comes back within it still takes the subscription. On WebSocket no attempt waits for its node: a node that refuses the connection fails the attempt at once, the last one included. An upstream that does not answer the connection at all costs up to 30 seconds before the next one is tried, so a gRPC subscribe whose deadline is shorter reaches no other upstream past it. On WebSocket, an upstream that accepts the connection and never answers the subscribe holds the attempt until the connection's liveness check ends it: about 90 seconds if it stops answering pings too, and with no bound while it keeps answering them. The connection handles nothing else while a subscribe is being placed, unsubscribes included.
+- **No move back.** A subscription stays on its upstream for its whole life. One opened on a backup does not move to a primary when the primaries recover. If the upstream drops the connection, the router reconnects to the same upstream; if that fails, the subscription ends and the client has to subscribe again. On WebSocket the router redials with backoff for about 80 seconds before it gives the subscription up, so a node that restarts within that time keeps its subscriptions. An XRP Ledger subscription gets a connection of its own again.
 
 ### Cross-validation
 
@@ -205,7 +213,7 @@ Subscriptions fail over differently from requests:
 
 ### Cache and read-your-writes
 
-- The [cache](../../deployment/cache/index.md) is checked before any node is picked. A cached answer is served even when every node in both tiers is down (`Router-Provider-Address: Cached`). Answers from a backup are cached exactly like answers from a primary.
+- The [cache](../../deployment/cache/index.md) is checked before any node is picked. A cached answer is served even when every node in both tiers is down (`Router-Provider-Address: Cached`). Answers from a backup are cached exactly like answers from a primary. A request that names, keeps or excludes a node (`router-select-provider`, `router-stickiness`, `router-providers-block`) is never answered from the cache, and the answer to a named or kept node is not written to it.
 - **Read-your-writes** (`--read-your-writes-window`, default `30s`): for a short time after a write, a read that names the written transaction or its sender prefers the node that accepted the write, **including a backup**. It is a preference for the first attempt only, and it applies within one router pod.
 
 ## Recipes
@@ -234,7 +242,7 @@ Declare `archive` (and `debug`, `trace`) only on the backup's URL, as in [Method
 | `Router-Provider-Address` on a reply | the node that answered. Compare it with your backup names |
 | `rpc_endpoint_total_relays_serviced{endpoint_id="<backup name>"}` | requests each backup served |
 | `smartrouter_csm_blocked_providers` | how many primaries are blocked. When it reaches your primary count, the backups carry the traffic |
-| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup and at each epoch, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
+| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup, at each epoch and at each verification retry, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
 | `smartrouter_provider_verification_failed{tier="backup"}` | which backup is failing which check right now, and what it lost: an add-on (`scope="service"`), a node url (`scope="url"`) or the whole backup (`scope="provider"`). See [Spec verification failures](../../reference/metrics.md#spec-verification-failures) |
 | `smartrouter health <config> --include-backup` | whether each backup URL and add-on passes its checks |
 

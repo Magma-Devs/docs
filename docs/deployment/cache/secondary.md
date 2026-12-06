@@ -66,13 +66,14 @@ is used, so nothing unsanitised can reach your primary either.
 | Field | What happens |
 | --- | --- |
 | `Sig`, `SigBlocks` | Dropped entirely. |
-| `Metadata` (upstream response headers) | Reduced to an **allowlist**: `Content-Type` and `Content-Encoding`. Everything else is removed, including header names this router does not know. It is an allowlist, not a denylist, because upstream response headers are an open set that no denylist can be proven to cover. |
+| `Metadata` (upstream response headers) | Reduced by the same **allowlist** as a live reply: see [Upstream response headers](../../api/directives.md#upstream-response-headers) for what it keeps. Everything else is removed, including header names this router does not know. It is an allowlist, not a denylist, because upstream response headers are an open set that no denylist can be proven to cover. |
 | `LatestBlock` | Dropped. The router stamps its *own* tracked tip in its place. |
 | Block-hash→height mappings | Not requested from the secondary, so there is nothing to strip. The lookup asks for none. |
 
-So the caller sees the response body, its content type, and the router's own locally
-created headers (`Router-Provider-Address: Cached`, the GUID, `Provider-Latest-Block`). This
-is the same header set that a primary-cache hit produces.
+So the caller sees the response body, its content type and encoding, the reply headers its
+chain's spec declares, and the router's own locally created headers
+(`Router-Provider-Address: Cached`, the GUID, `Provider-Latest-Block`). This is the same
+header set that a primary-cache hit produces.
 
 The last two rows stop your router from adopting another zone's view of the chain. If left
 as-is, a foreign `LatestBlock` would publish that zone's chain head into your cache. It

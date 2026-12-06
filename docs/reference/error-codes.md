@@ -30,7 +30,7 @@ The rules that map a node's reply to a code live in
 
 | Layer | Range | Category | Means | Typical retryable? |
 | --- | --- | --- | --- | --- |
-| [`PROTOCOL_*`](#layer-a-protocol-errors-protocol_-10001999) | 1000s | Internal | The router's own internals: connection, session, consistency. | Mostly **yes** |
+| [`PROTOCOL_*`](#layer-a-protocol-errors-protocol_-10001999) | 1000s | Internal | The router's own internals: connection, session, consistency. | Mixed: transport and consistency errors can retry; no-provider, canceled, rate-limit, batch-size, session/CU and subscription errors are terminal |
 | [`NODE_*`](#layer-b-node-errors-node_-20002999) | 2000s | External | The node responded with an error (5xx, rate-limit, syncing, method-not-found). | Mixed |
 | [`CHAIN_*`](#layer-c-blockchain-errors-chain_-30003999) | 3000s | External | The chain's execution/state layer (revert, nonce, block-not-found). | Mixed |
 | [`USER_*`](#layer-d-user-errors-user_-40004999) | 4000s | External | The client sent a bad request (malformed JSON, invalid params). | **No** |
