@@ -127,7 +127,7 @@ Once an attempt has gone to an archive node, the request is never downgraded. If
 !!! warning "When the archive backup is not in rotation"
     The router decides that `archive` is offered from the config file, before it checks the nodes. If the only node tagged `archive` is out of rotation, because it was unreachable at startup or failed its archive check, an archive request is answered by an ordinary primary:
 
-    - A request with `router-extension: archive` gets that answer with `Router-Extension-Unavailable: archive`. The router does not cache it.
+    - A request with `router-extension: archive` gets that answer with `Router-Extension-Unavailable: archive`. The router does not cache it. Before v1.6.8 it carried no header and was cached.
     - A deep-block read that the router sent to archive on its own gets the pruned node's error or an empty result, with no header.
 
     Run `smartrouter health --include-backup` after each deploy to confirm the archive backup passed its checks.
