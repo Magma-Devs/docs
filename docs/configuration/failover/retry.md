@@ -43,7 +43,7 @@ ticker/hedge path can reach. Most relays stop much sooner.
 
 Retries are on by default and tolerate `--set-relay-retry-limit` errors (default 3). To change this, set the flag:
 
-- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A new WebSocket or gRPC subscription then tries one upstream, as before failover within a subscribe, passing only upstreams whose connection pool in the router has no room ([details](backup.md#websocket-and-grpc-subscriptions)).
+- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A new WebSocket or gRPC subscription then asks one upstream. It passes over only upstreams whose connection pool in the router has no room ([details](backup.md#websocket-and-grpc-subscriptions)).
 - `--set-relay-retry-limit 5` - tolerate more errors before giving up.
 
 This is a global startup flag, not a per-relay control. No per-request header turns off retry for a single call.
