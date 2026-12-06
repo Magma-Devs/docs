@@ -74,7 +74,7 @@ Each entry opens one listening socket for one chain + interface.
 | `chain-id` | yes | Spec chain id (`ETH1`, `SOLANA`, `COSMOSHUB`, …). Must resolve from `--use-static-spec`. |
 | `api-interface` | yes | `jsonrpc`, `rest`, `grpc`, `tendermintrpc`, or `graphql`. The chain spec must support it. A `graphql` listener accepts HTTP `POST` only (any path; other methods get `405`) and serves no subscriptions. |
 | `tls-enabled` | no | Serve this listener over TLS using a self-signed certificate. Default `false`. |
-| `health-check-path` | no | HTTP path that returns `200` for liveness probes. Default `/lava/health`. |
+| `health-check-path` | no | HTTP path that returns `200` for liveness probes. Default `/router/health`, from v1.7.0. |
 
 ```yaml
 endpoints:
@@ -96,8 +96,8 @@ Each entry is one named backend that serves one chain + interface, with one or m
 | `chain-id` | yes | Chain this backend serves. Must match an `endpoints[]` entry. |
 | `api-interface` | yes | Interface this backend serves. Must match the listener. |
 | `node-urls` | yes | One or more URL entries (below). |
-| `stake` | no | Optional weight (in ulava) for selection scoring. Omit it (or set `0`) to apply the default static-node boost. |
-| `group-label` | no | Optional provider-group id (e.g. `tier-1`, `external`) for [cross-validation](failover/cross-validation.md) group-diversity policies. Has no effect unless a policy requires group spread. |
+| `stake` | no | Optional weight for selection scoring. Omit it (or set `0`) to apply the default static-node boost. |
+| `group-label` | no | Optional provider-group id (e.g. `quicknode`, `alchemy`, `infura`, or a tier such as `tier-1`) for [cross-validation](failover/cross-validation.md) group-diversity policies. Has no effect unless a policy requires group spread. |
 
 ```yaml
 direct-rpc:
@@ -107,6 +107,19 @@ direct-rpc:
     node-urls:
       - url: "https://ethereum-rpc.publicnode.com"
       - url: "wss://ethereum-rpc.publicnode.com"
+```
+
+A node that serves add-ons lists them on its `http(s)://` URL. Its `wss://` URL takes only subscriptions and needs no `addons` (the one exception is under [How `addons` apply](#how-addons-apply)):
+
+```yaml
+direct-rpc:
+  - name: "eth-own-node"
+    chain-id: "ETH1"
+    api-interface: "jsonrpc"
+    node-urls:
+      - url: "https://eth-node.example.com"
+        addons: ["debug", "archive"]  # debug_* methods and old blocks, plus everything else
+      - url: "wss://eth-node.example.com"  # subscriptions only, so no addons
 ```
 
 ### `node-urls[]` - per-URL options
@@ -135,6 +148,15 @@ direct-rpc:
             x-api-key: "${RPC_KEY_ETH}"
       - url: "wss://your-eth-provider.example.com/websocket"
 ```
+
+#### How `addons` apply
+
+Each URL's `addons` cover that URL only. A request for an add-on method, or a read of a block old enough to need `archive`, goes to an `http(s)://` URL that lists it. [Methods only a backup serves](failover/backup.md#methods-only-a-backup-serves) explains what happens when no URL does. A `ws(s)://` URL carries only subscriptions, and the router can send a subscription to any `ws(s)://` URL of the chain and interface whatever its `addons`, so it needs none. The exception is a node that serves only an add-on, set with `standalone-addons` (for example an EVM node for Acala's `evm` add-on): give its `ws(s)://` URL the same `addons` and `standalone-addons: true`. Otherwise the router checks that URL against the base collection, which the node does not serve, and refuses it.
+
+Those two fields get the URL admitted. They do not keep other subscriptions off it, because subscription routing ignores `standalone-addons` as it ignores `addons`: on Acala, a Substrate subscription such as `chain_subscribeNewHeads` can be sent to the EVM node's `wss://` URL, and an `eth_subscribe` to the Substrate node's. An add-on's own subscriptions, such as `debug_subscribe` on ETC, can likewise go to any `ws(s)://` URL of the chain and interface. A node that answers that it has no such method costs that subscribe one attempt, and the router tries the next `ws(s)://` URL, up to [`--set-relay-retry-limit`](../reference/cli.md#retry-timeout-failover) more times. A subscribe fails only when each attempt it gets lands on a node without the method.
+
+!!! warning "Routers before v1.6.5"
+    Before v1.6.5, a URL that listed an extension such as `archive`, alone or with an add-on as in `["debug", "archive"]`, could take its whole `direct-rpc` entry out at startup, with `not all requirements supported in chainRouter` or `no chain proxy supporting requested extensions`. `smartrouter health` reported the first as `create chain router: …`. From v1.6.5 each URL is checked on its own, and the config works as written.
 
 ### `standalone-addons` - a URL that serves only its add-ons
 
