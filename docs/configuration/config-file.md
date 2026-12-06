@@ -1,6 +1,6 @@
 ---
 title: "Config file"
-description: "Reference for the Smart Router YAML config file: projects, upstreams, selection, and failover."
+description: "Reference for the Smart Router YAML config file: listeners, upstream nodes, backups, cache, and cross-validation policies."
 ---
 
 # The config file
@@ -9,9 +9,7 @@ A Smart Router config is a single YAML file that lists the **listeners** the rou
 opens (`endpoints`) and the **upstreams** it routes to (`direct-rpc`). Use this page to
 look up a key in that file.
 
-Both lists are required. A few other top-level keys are optional. You tune everything
-else (node selection, failover, timeouts) with [CLI flags](../reference/cli.md), not
-the file.
+Both lists are required. A few other top-level keys are optional. Tune selection and failover with [CLI flags](../reference/cli.md). Flags read through Viper, such as `qos-*`, `bench-after` and `stateful-to-backup`, can also be top-level YAML keys. Flags bound directly to Go variables, including `strategy` and `set-relay-retry-limit`, must be passed on the command line.
 
 Pass the file to the router as a positional argument:
 
@@ -73,7 +71,7 @@ Each entry opens one listening socket for one chain + interface.
 | `network-address` | yes | `host:port` to listen on, e.g. `0.0.0.0:3360`. |
 | `chain-id` | yes | Spec chain id (`ETH1`, `SOLANA`, `COSMOSHUB`, …). Must resolve from `--use-static-spec`. |
 | `api-interface` | yes | `jsonrpc`, `rest`, `grpc`, `tendermintrpc`, or `graphql`. The chain spec must support it. A `graphql` listener accepts HTTP `POST` only (any path; other methods get `405`) and serves no subscriptions. |
-| `tls-enabled` | no | Serve this listener over TLS using a self-signed certificate. Default `false`. |
+| `tls-enabled` | no | For gRPC listeners only, serve TLS using a self-signed certificate. Default `false`. |
 | `health-check-path` | no | HTTP path that returns `200` for liveness probes. Default `/router/health`, from v1.7.0. |
 
 ```yaml
@@ -126,8 +124,8 @@ direct-rpc:
 
 | Field | Description |
 | --- | --- |
-| `url` | Connection URL. Schemes: `http(s)://`, `ws(s)://`, `grpc(s)://`. A `jsonrpc` backend on an ETH1-derived spec needs a paired `wss://` url. A `graphql` backend's url is the full GraphQL endpoint, path included (e.g. `https://graphql.mainnet.sui.io/graphql`): the router POSTs to it as-is. |
-| `timeout` | Per-URL request timeout, e.g. `10s`. Defaults to the spec value. |
+| `url` | Connection URL. Schemes: `http(s)://`, `ws(s)://`, `grpc(s)://`. On a chain with subscriptions, such as ETH1 `jsonrpc`, pair each `http(s)://` url with a `ws(s)://` one: an upstream without one serves everything else over http and publishes [`missing-url`](../reference/metrics.md#the-websocket-as-its-own-part). A `graphql` backend's url is the full GraphQL endpoint, path included (e.g. `https://graphql.mainnet.sui.io/graphql`): the router POSTs to it as-is. |
+| `timeout` | Extra time added to the attempt budget, e.g. `10s`. Defaults to `0`; not a separate per-URL deadline. |
 | `addons` | Add-ons and extensions this URL serves, e.g. `["archive", "debug"]`. A request for an add-on goes only to URLs that list it. The URL still takes ordinary requests unless `standalone-addons` is set. |
 | `standalone-addons` | `true` makes this URL serve only the add-ons in `addons`, and no ordinary traffic. Default `false`. See [A URL that serves only its add-ons](#standalone-addons-a-url-that-serves-only-its-add-ons). |
 | `methods` | Restrict this URL to the listed methods. Only those methods route here, and each of them goes to the URLs that list it while one of them is in rotation. See [Restricting a URL to some methods](#methods-restricting-a-url-to-some-methods). |

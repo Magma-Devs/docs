@@ -17,7 +17,7 @@ The classified-error counter [`smartrouter_errors_total`](#classified-errors-sma
 split by error name and category. See [Error codes](error-codes.md) for the full list of
 names it can carry.
 
-If you run the [dashboard overlay](../deployment/docker-compose.md#add-the-dashboard), it
+If you run the [dashboard](../deployment/dashboard.md), it
 already has pre-built panels for these series. This page is the reference behind them,
 with recipes for building your own.
 
@@ -30,7 +30,7 @@ If you only graph a few things, graph these:
 | Is the router up and serving? | `smartrouter_overall_health`, `smartrouter_total_relays_serviced` |
 | Are requests failing? | `smartrouter_total_errored`, `smartrouter_errors_total` (by `error_category` / `retryable`) |
 | How fast is it? | `smartrouter_end_to_end_latency_milliseconds` (histogram → p50/p95/p99) |
-| Is an upstream out of rotation, or degrading? | `smartrouter_csm_provider_blocked` (1 = the router sends it no traffic), `rpc_endpoint_end_to_end_latency_milliseconds`, `rpc_endpoint_latest_block` |
+| Is an upstream out of rotation, or degrading? | `smartrouter_csm_provider_blocked` (1 = the router sends it no traffic), `rpc_endpoint_end_to_end_latency_milliseconds`, `rpc_endpoint_latest_block`; `rpc_endpoint_url_latest_block` with `rpc_endpoint_url_answered_until_seconds` for one url of a provider that froze ([stuck or down](#telling-a-stuck-url-from-a-down-one)) |
 | Did an upstream fail a spec check, and what did it lose? | `smartrouter_provider_verification_failed` (by `scope` / `check`), `smartrouter_provider_verification_check_failures_total` - see [Spec verification failures](#spec-verification-failures) |
 | How much load does the router itself put on your node? | `rpc_endpoint_tracker_requests_total` (by `kind`) - the router's own polling, separate from the relays you sent it; `rpc_endpoint_tracker_gate_skips_total` (by `source`) - the polls it chose not to send |
 | How often does the router retry or hedge? | `smartrouter_retries_total`, `smartrouter_hedge_total` |
@@ -98,6 +98,8 @@ Starting points. Tune the thresholds to your traffic.
 | Latency regression | p99 recipe `> 2000 for 10m` | Tail latency degraded. |
 | Upstream out of rotation | `max_over_time(smartrouter_csm_provider_blocked[5m]) == 1` | The router blocked a configured upstream, or none of its urls can take a request right now. Use the window rather than `for`: when every upstream of a chain is out, the router releases them all so it has something to serve from, and the instant value can read `0` in the middle of an outage. |
 | Upstream failing a spec check | `time() - min by (spec, apiInterface, provider, tier) (smartrouter_provider_verification_failed{scope="provider"}) > 1800` | A configured upstream has been out for 30 minutes because it fails a spec check (the gauge's `check` label says which). You have fewer upstreams than you configured. The series holds the time the failure started, so no `for` is needed. See [Spec verification failures](#spec-verification-failures). |
+| Chain dark | `smartrouter_endpoint_serving_tier == 0` | No upstream of the chain is registered to serve: every one failed its spec checks. See [Serving tier](#serving-tier). |
+| Backups only | `smartrouter_endpoint_serving_tier == 1` | Every primary failed its spec checks, and backups carry the chain. Restore a primary before a backup fails too. |
 | Cache cold | hit-ratio recipe `< 0.2 for 30m` | The cache is misconfigured or bypassed. This is a cost and latency risk. |
 | RESP cache backend unreachable | `smartrouter_resp_cache_connected == 0 for 5m` | Redis/Valkey is down or rejecting auth. Relays still succeed through the upstreams, so nothing else alerts, but you pay for every read. |
 | Post-finality divergence | `increase(smartrouter_cross_validation_mismatch_total{finality="finalized"}[15m]) > 0` | A node disagreed on *finalized* data. This is a high-signal correctness alert. |
@@ -234,13 +236,19 @@ and split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `rpc_endpoint_total_relays_serviced` | Counter | `spec`, `apiInterface`, `endpoint_id`, `function` | Relays successfully served by this endpoint. |
+| `rpc_endpoint_total_relays_serviced` | Counter | `spec`, `apiInterface`, `endpoint_id`, `function` | Relays this endpoint answered, an answer carrying a node error included. |
 | `rpc_endpoint_total_errored` | Counter | `spec`, `apiInterface`, `endpoint_id`, `function` | Errored relays for this endpoint. |
 | `rpc_endpoint_requests_in_flight` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `function` | Relays currently in flight to this endpoint. |
 | `rpc_endpoint_end_to_end_latency_milliseconds` | Histogram | `spec`, `apiInterface`, `endpoint_id`, `function` | End-to-end latency per function for this endpoint. |
 | `rpc_endpoint_overall_health_breakdown` | Gauge | `spec`, `apiInterface` | Aggregate health per chain/interface. |
 | `rpc_endpoint_selection_score` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `score_type` | Selection scores by `score_type` (availability / latency / sync / stake / composite). |
 | `rpc_endpoint_latest_block` | Gauge | `spec`, `apiInterface`, `endpoint_id` | Latest block reported by the endpoint. |
+| `rpc_endpoint_url_latest_block` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `url`, `internal_path` | Latest block one node url of a provider answered with, one series per (provider, url). Written on every answered poll, the same block again included, and by a served relay whose answer reports the chain's head, such as `eth_blockNumber`. `url` is a fingerprint, not the url: see [Telling a stuck url from a down one](#telling-a-stuck-url-from-a-down-one). |
+| `rpc_endpoint_url_answered_until_seconds` | Gauge | as `rpc_endpoint_url_latest_block` | Unix time until which the url counts as answering: its last answer, a poll or a relay, plus max(2m, 6 × the interval its tracker polls at). Past it, the url has stopped answering. |
+| `rpc_endpoint_url_relays_serviced_total` | Counter | as `rpc_endpoint_url_latest_block` | Relays one node url of a provider answered, an answer carrying a node error included; the per-url counterpart of `rpc_endpoint_total_relays_serviced`. |
+| `rpc_endpoint_url_block_tracking` | Gauge | as `rpc_endpoint_url_latest_block` | `1` = the router tracks the url's head; `0` = not tracked by design (the url serves only add-on collections, and none of them declares a way to read the head). A url at `0` is not polled for its block, so its health is known only from the relays it serves. |
+| `rpc_endpoint_url_out_of_rotation` | Gauge | as `rpc_endpoint_url_latest_block`, plus `reason` | `1` while the url is out of rotation, with why: `unreachable` (requests got no answer), `node-error` (the node answered with its own failure), `head-stalled` (it answers, but its block stopped moving while another url moved on). The series exists only while the url is out. |
+| `rpc_endpoint_url_out_of_rotation_exits_total` | Counter | as `rpc_endpoint_url_out_of_rotation` | Times the url went from in rotation to out, under the reason that took it out. Counts a hold shorter than a scrape too. |
 | `rpc_endpoint_fetch_latest_fails` | Counter | `spec`, `apiInterface`, `endpoint_id` | Latest-block fetch failures. An **event** counter, not a request counter. |
 | `rpc_endpoint_fetch_block_fails` | Counter | `spec`, `apiInterface`, `endpoint_id` | Failed specific-block fetches. |
 | `rpc_endpoint_fetch_latest_success` | Counter | `spec`, `apiInterface`, `endpoint_id` | New-block **detections** by the chain tracker, not successful requests. |
@@ -252,12 +260,11 @@ and split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
 On a multi-replica deployment with `--shared-state`, the fleet-wide
 `sum(rate(rpc_endpoint_tracker_requests_total{kind="latest_block"}[5m]))` for an upstream
 should settle near a single replica's worth, and `source="peer"` skips should be non-zero on
-every replica. If `peer` stays at zero with the flag on, there are three possible causes: the
-router is on the [RESP backend](../deployment/cache/redis.md#caveats), which has no peer gate
-at all; the replicas are not reaching the same cache; or the cache is reached but the calls
-fail, for example because the sidecar is older than the router.
-`rpc_endpoint_tracker_gate_errors_total` separates the last cause from the other two. A
-failing store raises it; a fleet with nothing to share leaves it flat.
+every replica. If `peer` stays at zero with the flag on, there are two possible causes: the
+replicas are not reaching the same cache, or the cache is reached but the calls fail, for
+example because the sidecar is older than the router.
+`rpc_endpoint_tracker_gate_errors_total` tells them apart. A failing store raises it; a
+fleet with nothing to share leaves it flat.
 
 Keep two things in mind when you read the chain-tracker counters:
 
@@ -271,6 +278,45 @@ Keep two things in mind when you read the chain-tracker counters:
   `rpc_endpoint_tracker_requests_total` counts one physical request once per
   provider sharing that URL. When you estimate the load on a metered node, keep
   the `endpoint_id` breakdown (or dedupe by URL) instead of summing everything.
+
+#### Telling a stuck url from a down one
+
+A provider can have several node urls: a REST chain with `/v2` and `/v3` paths, or a
+primary and a fallback node. Every url of the provider writes `rpc_endpoint_latest_block`,
+so while one url keeps climbing, that series keeps moving and cannot show another url that
+has frozen. The `rpc_endpoint_url_*` series are kept per url for that:
+
+- **Stuck**: `rpc_endpoint_url_latest_block` stands still while
+  `rpc_endpoint_url_answered_until_seconds` keeps moving. The url answers every poll, with the
+  same block.
+- **Down**: both stand still. The url stopped answering, so it serves no stale block either.
+
+Compare `answered_until` with the time the sample was scraped, `timestamp(...)`, not with
+`time()`. With `time()`, a scrape that arrives late flips an answering url to down; with
+`timestamp()` it only delays the verdict.
+
+```promql
+# urls that kept answering for 5m with the same block
+(changes(rpc_endpoint_url_latest_block[5m]) == 0)
+  and
+(rpc_endpoint_url_answered_until_seconds > timestamp(rpc_endpoint_url_answered_until_seconds))
+```
+
+A chain at rest (no new blocks anywhere) matches too, so compare against the router's own head,
+`smartrouter_latest_block`, before calling a url stuck.
+
+Labels:
+
+- `url` is the first 8 hex digits of the node url's sha256, and nothing of the url itself, since
+  a node url can carry an api key anywhere in it. To find which configured url a fingerprint
+  names, hash each candidate as the router dials it: `printf '%s' 'https://node.example/key' | sha256sum | cut -c1-8` (`shasum -a 256` on macOS).
+  When the series has an `internal_path` and the configured url neither sets `internal-path` nor
+  already ends with that path, the router dials the url with the path appended
+  (`https://node.example/key/v2`): hash that.
+- `internal_path` is the spec path the url serves (`/v2`), empty for the root.
+
+Websocket urls and urls not in the provider configuration get no `rpc_endpoint_url_latest_block`, `rpc_endpoint_url_answered_until_seconds` or `rpc_endpoint_url_relays_serviced_total` series, and a url whose
+tracker is removed loses its series.
 
 ### Optimizer
 
@@ -308,6 +354,19 @@ its latest block stays behind the chain. One url back in rotation brings the ups
 
 An upstream whose urls alone take it out reads `1` on the per-upstream gauge without being
 counted by the two totals, so the count of upstreams at `1` can exceed their sum.
+
+#### Serving tier
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `smartrouter_endpoint_serving_tier` | Gauge | `spec`, `apiInterface` | Which upstreams the router has registered to serve: `2` at least one primary, `1` only backups, `0` none, so the chain is dark. |
+
+It moves when an upstream is taken out or comes back after its spec checks: at startup, at
+an epoch, or at a verification retry. An upstream that was serving is taken out at the second
+failing run in a row, usually the retry about 30 seconds after the epoch that first found it
+failing (see [Spec verification failures](#spec-verification-failures)). It does not follow
+rotation: it stays `2` while blocked primaries leave every request to the backups. Watch
+[`smartrouter_csm_blocked_providers`](#upstream-rotation) for that.
 
 #### Spec verification failures
 

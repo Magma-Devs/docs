@@ -9,15 +9,16 @@ Directives are request headers that change how Smart Router handles one request.
 
 You send them as HTTP headers, or as call metadata on a gRPC listener ([Over gRPC](#over-grpc)).
 
-The `router-*` and `Router-*` header names on this page are available from v1.7.0.
+The `router-*` and `Router-*` header names on this page are available from v1.7.0. The strict pin and `router-select-provider-allow-retry` are from v1.7.1.
 
 ## Request headers at a glance
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | [Prefer](#pin-to-a-specific-node) one named upstream. The cache is still checked first. |
-| `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. |
-| `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). |
+| `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream. The cache is neither read nor written. |
+| `router-select-provider-allow-retry` | `true` lets [failover](../configuration/failover/index.md) policies use the rest of the pool after the [pinned](#pin-to-a-specific-node) upstream fails. |
+| `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. The cache is neither read nor written. |
+| `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). The cache is not read. |
 | `router-extension` | [Force an extension](#override-the-extension) such as `archive`. |
 | `router-force-cache-refresh` | [Bypass the cache](#force-a-cache-refresh) and refresh the entry. |
 | `router-relay-timeout` | [Override the per-attempt timeout](#override-the-per-attempt-timeout) (Go duration). |
@@ -32,20 +33,23 @@ Each header has its own section below. The router sends metadata back in [respon
 router-select-provider: <upstream-name>
 ```
 
-This header sets a **preference** for one named upstream at node selection. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, [failover](../configuration/failover/index.md) policies still apply to the rest of the pool.
+This header **pins** the request to one named upstream. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, the request fails with it: no retry or hedge goes to another node. Add `router-select-provider-allow-retry: true` to let [failover](../configuration/failover/index.md) policies apply to the rest of the pool after the named upstream fails.
 
-The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked or unknown.
+The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked. A busy pinned node ends it at once too, with `Selected provider cannot be retried`. A name the router has no node for is refused with HTTP 400 and `Selected provider is not configured` (gRPC `INVALID_ARGUMENT`).
 
-!!! warning "The cache answers first - a pinned request may never reach the named node"
-    The router checks the response cache **before** node selection runs, and pinning does
-    *not* bypass it. For a cacheable method with a warm cache entry, the response carries
-    `Router-Provider-Address: Cached` and the router never contacts the named node. This is
-    true even when that node is unreachable.
+!!! note "A pinned request is never answered from the cache, and never fills it"
+    The router does not read the response cache for a request that carries
+    `router-select-provider`, so the named node answers it, or the request fails (with
+    `router-select-provider-allow-retry: true`, a retry can go to another node). The answer
+    is not written to the cache either: the caller asked
+    for that node's view, and the cache holds the chain's answer. The same holds for
+    [`router-stickiness`](#keep-a-session-on-one-node). A request that only excludes nodes
+    with [`router-providers-block`](#steer-node-selection) skips the read too, and its answer
+    is written.
 
-    So a pinned request is **not a node health check**. For any cacheable method (and most
-    reads are cacheable), you cannot tell an unreachable node from a healthy one: you get
-    HTTP 200 and a real answer in both cases. When the point of the request is the *node*
-    and not the data, pair the pin with [`router-force-cache-refresh`](#force-a-cache-refresh).
+    On v1.6.7 and earlier, the cache was read first: a pinned request with a warm entry was
+    answered from the cache and never reached the named node, even when that node was
+    unreachable. On v1.7.1 and earlier, the pinned node's answer was still written to the cache.
 
 !!! warning "`Router-Provider-Address` is a response header, not a request directive"
     To pin a request, send **`router-select-provider`**. The router only sends
@@ -53,7 +57,7 @@ The name must be a `direct-rpc` (primary) node. A [backup](../configuration/fail
     (see [Response headers](#response-headers)). If you send it as a *request* header, it
     has no effect and the router silently ignores it.
 
-**When to use:** debugging an upstream, sticky requests within a session, or an A/B comparison of responses.
+**When to use:** debugging an upstream, an A/B comparison of responses, or a sequence of calls on a node you choose, where an answer from another node would be wrong. For example, you read the chain head from that node and then fetch that block, or you use state that exists only on that node.
 
 ```bash
 curl -X POST http://127.0.0.1:3360 \
@@ -64,18 +68,10 @@ curl -X POST http://127.0.0.1:3360 \
 
 To pin a gRPC call, send the same header as call metadata. See [Over gRPC](#over-grpc).
 
-To reach the node itself, also send `router-force-cache-refresh`, so the cache cannot answer
-in the node's place. Do this for a health check, or to compare two nodes on the same query:
-
-```bash
-curl -X POST http://127.0.0.1:3360 \
-  -H 'Content-Type: application/json' \
-  -H 'router-select-provider: my-eth-upstream-1' \
-  -H 'router-force-cache-refresh: true' \
-  -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
-```
-
-If the node is unreachable, the request then fails with an error instead of returning a cached answer.
+Because only the named node answers, a pinned request also checks that node. Use it for a
+health check, or to compare two nodes on the same query. If the node is unreachable, the
+request fails with an error instead of returning a cached answer. Do not add
+`router-select-provider-allow-retry` to such a check: with it, a retry can go to another node.
 
 !!! note "A pinned write goes to the pinned node only"
     A write, such as `eth_sendRawTransaction`, is normally sent to every node at once, so one
@@ -124,7 +120,7 @@ This header bypasses the cache for this request. The relay goes upstream, and th
 
 The header's **presence** triggers the refresh, not its value. `router-force-cache-refresh: false` (or any other value) still forces it. Send the header only when you want a refresh.
 
-**When to use:** a known-stale entry, a suspected reorg, a check after a deploy, and any request whose purpose is to reach a *specific node* and not to get data (see [the pin caveat](#pin-to-a-specific-node)).
+**When to use:** a known-stale entry, a suspected reorg, or a check after a deploy. A request that names, keeps or excludes a node already skips the cache (see [the pin note](#pin-to-a-specific-node)).
 
 ```bash
 curl -X POST http://127.0.0.1:3360 \
@@ -172,10 +168,10 @@ router-providers-block: my-eth-upstream-3,my-eth-upstream-4
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | Prefer one named node for this request (the [pin](#pin-to-a-specific-node) header). A cache hit still answers before selection runs. |
-| `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. |
+| `router-select-provider` | Pin one named node for this request (the [pin](#pin-to-a-specific-node) header). The cache is neither read nor written. |
+| `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. The cache is not read, so an answer an excluded node gave earlier is never returned from it. |
 
-You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. The router never falls back to a node you excluded.
+You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. A request for an extension such as `archive` is the exception: when the list covers every node with the extension, an ordinary node serves it without the extension, as in [Override the extension](#override-the-extension). The router never falls back to a node you excluded.
 
 **When to use:** to avoid a node you have seen misbehave, or to force a comparison against a specific one. Failover still applies across the nodes that remain eligible.
 
@@ -187,9 +183,9 @@ router-extension: archive
 
 This header forces a request onto an extension (e.g. `archive`). Without it, the router infers the extension from the requested block. The value is case-insensitive. Only nodes whose config declares the matching add-on are eligible. See the per-chain [Upstream capabilities](../reference/chains/ethereum.md#upstream-capabilities).
 
-If **no** node on the router declares the add-on, the router does not refuse the request. An ordinary node serves it without the extension, and the response carries `Router-Extension-Unavailable` naming what was dropped. Treat such an answer as coming from a node without the extension. For `archive`, a historical query may come back incomplete or empty. The router also logs a warning once per extension, so the operator can add a node that supports it.
+If **no** node on the router can take the request with the add-on, the router does not refuse the request. That is the case when no node declares it, when the nodes that declare it failed their check or were unreachable at startup, or when [`router-providers-block`](#steer-node-selection) excludes them. An ordinary node serves it without the extension, and the response carries `Router-Extension-Unavailable` naming what was dropped. Treat such an answer as coming from a node without the extension. For `archive`, a historical query may come back incomplete or empty. The router also logs a warning once per extension, so the operator can add a node that supports it.
 
-**When to use:** a historical query the router would otherwise route to a non-archive node.
+**When to use:** a historical query the router would otherwise route to a non-archive node. This includes any read of old data that names a block or transaction by hash, such as `eth_getTransactionReceipt`, `debug_traceTransaction` or an `eth_call` with a `{"blockHash": …}` block object. The router cannot tell from a hash how old the block is, so it never routes these to archive on its own. See [Retry](../configuration/failover/retry.md).
 
 ## Request cross-validation
 
@@ -245,28 +241,46 @@ The [response headers](#response-headers) come back as response metadata with lo
 
 ## Response headers
 
-Smart Router adds metadata to every response about how the relay was served. These headers are the main signal for debugging routing and failover from the client side. A request that failed with no answer from any node (for example, every node was silent until the budget ended) carries none of them. Its request id is in the body at `error.data.guid`. See [What the caller gets](../configuration/failover/backup.md#what-the-caller-gets-when-neither-tier-can-serve).
+Smart Router adds metadata to every response about how the relay was served. These headers are the main signal for debugging routing and failover from the client side. A failed request carries them too, both when a node's error is passed back and when the router answers with its own error because no node answered. A request the router refused before asking any node, for example a [pin](#pin-to-a-specific-node) on a node it cannot use or `No pairings available.`, carries `Router-Guid` and the headers about the request itself, such as `Router-Relay-Timeout-Applied` when the request sent `router-relay-timeout`. It has no `Router-Provider-Address` and no `Router-Retries`, because no node was asked. On JSON-RPC, a request the router turned away before it began routing it, such as a body that is not valid JSON, carries no `Router-Guid`. Neither does a cross-validated request refused with `insufficient-capacity` or `insufficient-groups`. See [What the caller gets](../configuration/failover/backup.md#what-the-caller-gets-when-neither-tier-can-serve).
 
 | Header | Meaning |
 |---|---|
-| `Router-Provider-Address` | The node that finally served the response. When the request was retried or hedged, it is a comma-separated list of every node asked, in the order they were asked, with the node whose answer was returned last. The literal value **`Cached`** means the [cache](../deployment/cache/index.md) answered and the router contacted *no* node, even when the request named one with `router-select-provider`. No header marks a [backup](../configuration/failover/backup.md). Compare the names with your `backup-direct-rpc` list. |
-| `Router-Retries` | Number of attempts after the first, retries and hedges alike, including a hedge still running when the reply was built. Absent when `0`. Always `0` for a write, which goes to several nodes at once by design. |
+| `Router-Provider-Address` | The node that finally served the response. When the request was retried or hedged, it is a comma-separated list of every node asked, in the order they were asked, with the node whose answer was returned last. When no node answered, it lists the nodes asked. The literal value **`Cached`** means the [cache](../deployment/cache/index.md) answered and the router contacted *no* node. A request that carries `router-select-provider`, `router-stickiness` or `router-providers-block` is never answered from the cache, so it never reads `Cached`. No header marks a [backup](../configuration/failover/backup.md). Compare the names with your `backup-direct-rpc` list. |
+| `Router-Retries` | Number of attempts after the first, retries and hedges alike, including a hedge still running when the reply was built. Absent when `0`, and always absent on a write. A pinned request, one with `router-stickiness` or with `router-select-provider` but not `router-select-provider-allow-retry: true`, makes one attempt, so it never carries this header. |
 | `Provider-Latest-Block` | Latest block the serving node reported. |
 | `router-hedge-triggered` | `true` when the router sent a parallel [hedged](../configuration/failover/hedge.md) attempt for this request. Absent otherwise; never `false`. |
 | `router-fast-tx-participants` | On a write only: the nodes the router sent it to, in brackets and space-separated, e.g. `[node-a node-b]`. A single name means the write was not broadcast, for example because it was [pinned](#pin-to-a-specific-node). |
 | `Router-Guid` | Unique request id. Use it to find the request in logs and traces. |
 | `Router-Errored-Providers` | Nodes that errored on this request. |
 | `Router-Node-Errors-Providers` | Nodes that returned a node-level error. |
-| `router-identified-node-error` | The body is a node error that the router recognised, not a router failure. Present whether the error came from a live node or from a cache replay. **Not always a fault signal:** on an XRP Ledger `submit` it also marks a ledger verdict such as `tefPAST_SEQ`. In that case the node answered correctly and is not penalised. |
+| `router-identified-node-error` | The body is a node error that the router recognised, not a router failure. Present whether the error came from a live node or from a cache replay. **Not always a fault signal:** on an XRP Ledger `submit` it also marks a ledger verdict such as `tefPAST_SEQ`, and on a Cosmos broadcast (`POST /cosmos/tx/v1beta1/txs`) a refusal such as an account sequence mismatch (see [Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals)). In both cases the node answered correctly and is not penalised. |
 | `Router-Reported-Providers` | Nodes reported as misbehaving. |
 | `Router-Version` | Router build serving the request. |
-| `Router-Extension-Unavailable` | Comma-separated extensions requested with [`router-extension`](#override-the-extension) that no node on this router offers. The response was served **without** them. Absent when every requested extension was honoured. |
-| `Router-Relay-Timeout-Applied` | The per-attempt timeout the router used, as a Go duration, after [bounding `router-relay-timeout`](#override-the-per-attempt-timeout). Only present on a request that sent that header. When the router ignored the value, it carries the router's own timeout. Absent when the request failed without any reply. |
+| `Router-Extension-Unavailable` | Comma-separated extensions requested with [`router-extension`](#override-the-extension) that no node on this router offers, or that no node could serve for this request (for example, the only `archive` node is out of rotation). The response was served **without** them. Absent when every requested extension was honoured. |
+| `Router-Relay-Timeout-Applied` | The per-attempt timeout the router used, as a Go duration, after [bounding `router-relay-timeout`](#override-the-per-attempt-timeout). Only present on a request that sent that header. When the router ignored the value, it carries the router's own timeout. Absent on a request the router turned away before it began routing it, such as a body that is not valid JSON or a method the chain spec turns off, and on a cross-validated request refused with `insufficient-capacity` or `insufficient-groups`. |
 | `router-selection-stats` | Node-selection debug stats. Only present when the router runs with `--enable-selection-stats`. |
 
 When cross-validation runs, the router also returns `router-cross-validation-status`, `router-cross-validation-agreeing-providers`, `router-cross-validation-disagreeing-providers` and `router-cross-validation-pending-providers` (queried providers whose answer had not arrived when the reply was built). On failure, it also returns `router-cross-validation-failure-reason` (`no-agreement`, `insufficient-responses`, `diversity-unmet`, `group-quorum-unmet`, or a structural `insufficient-capacity` / `insufficient-groups`).
 
 A failed quorum also returns `router-cross-validation-plurality-size` and `router-cross-validation-plurality-providers`. They show how many providers returned the most common response, and which ones (sorted, comma-separated). The providers list is empty on a tie. The size is `0` when no non-empty response arrived. These headers name who came closest, not who was right, so `router-cross-validation-disagreeing-providers` still lists every provider that answered. A structural `insufficient-capacity` / `insufficient-groups` failure queries no provider and returns neither header.
+
+### Upstream response headers
+
+The headers above are the router's own. An upstream node's response headers are not passed
+through. The reply keeps only what a client needs to decode the body (`Content-Type`,
+`Content-Encoding`) and the headers the chain's spec declares in the reply direction for
+that API interface. For example, a Cosmos chain's REST and gRPC replies keep its
+block-height header (`x-cosmos-block-height`), and every Aptos route keeps Aptos's
+ledger-state headers (`x-aptos-chain-id`, `x-aptos-ledger-version`,
+`x-aptos-ledger-timestampusec`, `x-aptos-epoch`, `x-aptos-ledger-oldest-version`,
+`x-aptos-block-height`, `x-aptos-oldest-block-height`, `x-aptos-cursor`). A vendor's edge and
+product headers (`server`, `cf-ray`, its CORS policy, cookies, quota counters) are dropped,
+and so is any header an upstream sends under a router-owned name. When the router returns a
+node's `429`, it carries the node's status and body but not its `Retry-After`: the router
+reads that header to decide how long to
+[hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and does not
+forward it. The `Date` header is the router's own. A cached reply is filtered the same way
+when it is served, from either cache tier.
 
 ## Operator restrictions
 

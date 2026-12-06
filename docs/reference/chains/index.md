@@ -9,8 +9,7 @@ Smart Router serves any chain that has a JSON [chain spec](specs.md), with no co
 change and no rebuild. Use this page to find a chain and check its networks and API
 protocols.
 
-Smart Router comes with a small set of chains built in. It gets the rest from the
-[`Magma-Devs/lava-specs`](https://github.com/Magma-Devs/lava-specs) catalog at startup.
+The repository ships a small spec snapshot. Pass `--use-static-spec specs/` to load it. To load other chains from the [`Magma-Devs/lava-specs`](https://github.com/Magma-Devs/lava-specs) catalog, explicitly pass its URL to `--use-static-spec`. The router does not automatically fetch the catalog without that setting.
 
 If you are new here, read [Chain specs](specs.md) first. It explains what a spec is and
 how the router loads it. Then see [Examples](examples/index.md) for ready-to-run configs
