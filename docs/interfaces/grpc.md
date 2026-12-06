@@ -210,7 +210,7 @@ first to arrive wins. **When no node answered**, you get the router's own status
 `UNAVAILABLE` or `DEADLINE_EXCEEDED` (see
 [Replies the router writes](#replies-the-router-writes)), never the connection's error
 text. A write that a node may have received, because its connection broke or it timed
-out, gets `UNKNOWN` instead (see [Writes](#writes)).
+out, gets `UNKNOWN` instead, with the message [Writes](#writes) gives for its method.
 
 ## Writes
 
@@ -295,11 +295,19 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
   metadata.
 - **Starting.** If the stream cannot start on a node, the router tries the next node, up
   to its retry limit (`--set-relay-retry-limit`), unless every node would refuse the
-  request the same way. If no node starts it, you get `UNAVAILABLE`,
-  `subscription could not be started`. A request the method's input message cannot read
-  gets `INVALID_ARGUMENT`, a method the node does not describe as server-streaming gets
-  `UNIMPLEMENTED`, and a subscription limit gets `RESOURCE_EXHAUSTED`. The request id is
-  in the `router-guid` trailer.
+  request the same way. A stream that does not start ends with one of these statuses, and
+  the request id is in the `router-guid` trailer:
+    - `RESOURCE_EXHAUSTED`, `subscription limit reached`: the router's subscription limit
+      is reached.
+    - `INVALID_ARGUMENT`: the method's input message does not read your request
+      (`the request message is not valid JSON for the method`, or
+      `the request message does not decode as the method's input message`), or the router
+      refuses the request as it refuses a wrong single-reply call, for example with
+      `Selected provider is not configured`.
+    - `UNIMPLEMENTED`, `the method is not a server-streaming method`: the node does not
+      describe the method as server-streaming.
+    - `UNAVAILABLE`, `subscription could not be started`: any other cause, for example no
+      node or no descriptor was available. Subscribe again.
 
 | What happens on the node's side | What your stream gets |
 | --- | --- |
@@ -381,13 +389,13 @@ When the router speaks for itself, you get one of these statuses.
 | `UNIMPLEMENTED` (12), `The request was not sent: no provider asked describes this method` | A JSON request, and every node the router asked says it does not describe the method. No node received it. |
 | `UNAVAILABLE` (14), `The request was not sent: no provider gave the router the definitions needed to build it` | A JSON request the router could not convert, because no node gave it the method's descriptor. No node received it. |
 | `UNAVAILABLE` (14), `no provider answered the request` | No node answered: none could be reached, or each connection broke before the node's status came back. A write gets this only when no node can have received it (see [Writes](#writes)). |
-| `DEADLINE_EXCEEDED` (4), message starting with `no provider answered within` | No node answered a read, and an attempt timed out. A write that timed out gets `UNKNOWN` instead (see [Writes](#writes)). |
-| `UNKNOWN` (2), message starting with `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast` | A `BroadcastTx`, `ExecuteTransaction` or `SendBlockItem` that no node accepted and that may have run. See [Writes](#writes). |
+| `DEADLINE_EXCEEDED` (4), message starting with `no provider answered within` | No node answered a read, and an attempt timed out. A write that timed out gets `UNKNOWN` instead, with the message [Writes](#writes) gives for its method. |
 | `INVALID_ARGUMENT` (3), message `gRPC header "<name>" has a value gRPC cannot send` | A header the router forwards has a value gRPC cannot send (see [Metadata](#metadata)). No node is asked. Fix the header. The request id is in the `router-guid` trailer. |
 | `INVALID_ARGUMENT` (3), message naming the cross-validation header, for example `invalid cross-validation max-participants: must be a positive integer` | A `router-cross-validation-max-participants` or `router-cross-validation-agreement-threshold` value the router cannot use. The messages are [listed below](#refusals-the-router-answers-in-its-own-words). No node is asked. Fix the header. The request id is in the `router-guid` trailer. |
 | `UNKNOWN` (2), message the router's own sentence for the refusal, for example `Selected provider not available` | The router refused the request itself for one of the [reasons below](#refusals-the-router-answers-in-its-own-words). The request id is in the `router-guid` trailer. |
 | `UNKNOWN` (2), message `cross-validation failed: insufficient successful responses` or `cross-validation failed: successful responses did not reach a diverse quorum` | A cross-validated call whose answers did not settle it. `router-cross-validation-failure-reason` gives the reason. The request id is in the `router-guid` trailer. |
-| `UNKNOWN` (2), message starting with `transaction status unclear` | Any other write whose outcome is unclear (see [Writes](#writes)). The request id is in the `router-guid` trailer. |
+| `UNKNOWN` (2), message starting with `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast` | A write to Cosmos Hub's `BroadcastTx`, Sui's `ExecuteTransaction` or Concordium's `SendBlockItem` that a node may have received while none accepted it. The reply carries `router-write-outcome: unknown`. See [Writes](#writes). |
+| `UNKNOWN` (2), message starting with `transaction status unclear` | Any other write that a node may have received while none accepted it (see [Writes](#writes)). The request id is in the `router-guid` trailer. |
 | `UNKNOWN` (2), message `the router could not complete the request` | Any other failure. The reason is in the router's log, under the request id in the `router-guid` trailer. |
 | `INTERNAL` (13), `the router failed to handle the request` | The router failed while it handled the call. The details are in the router's log, under the request id. |
 | `UNAVAILABLE` (14), `unable to get method name` | The method name could not be read |
