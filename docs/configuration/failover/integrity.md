@@ -40,6 +40,7 @@ The pre-request lag filter has no dedicated counter. Use the consistency series 
 | `smartrouter_consistency_total` | requests enforcing consistency (seen-block) |
 | `smartrouter_consistency_success_total` / `smartrouter_consistency_failed_total` | consistency-enforced requests that succeeded / failed |
 | `rpc_endpoint_latest_block` | per-endpoint head; compare endpoints to see which are lagging |
+| `rpc_endpoint_url_latest_block` | per-url head of a provider with several node urls; shows one url lagging while the provider's other urls keep up (see [stuck or down](../../reference/metrics.md#telling-a-stuck-url-from-a-down-one)) |
 | Tracing | the `smartrouter.filterEndpointsByConsistency` span carries `consistency.total`, `consistency.passed` and `consistency.rejected`; `relay_end` lists each skipped node with its `lag` and `threshold` |
 
 See the [Metrics reference](../../reference/metrics.md#consistency) for labels and types.
