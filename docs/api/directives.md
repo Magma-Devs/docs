@@ -264,15 +264,19 @@ A failed quorum also returns `router-cross-validation-plurality-size` and `route
 
 The headers above are the router's own. An upstream node's response headers are not passed
 through. The reply keeps only what a client needs to decode the body (`Content-Type`,
-`Content-Encoding`), what a 429's wait is computed from (`Retry-After`, measured against the
-upstream's `Date`), and the headers the chain's spec declares in the reply direction for
-that API interface. Today those are the Cosmos block-height header and Aptos's ledger-state
-headers (`x-aptos-chain-id`, `x-aptos-ledger-version`, `x-aptos-ledger-timestampusec`,
-`x-aptos-epoch`, `x-aptos-ledger-oldest-version`, `x-aptos-block-height`,
-`x-aptos-oldest-block-height`, `x-aptos-cursor`), on every Aptos route. A vendor's edge and
+`Content-Encoding`) and the headers the chain's spec declares in the reply direction for
+that API interface. For example, a Cosmos chain's REST and gRPC replies keep its
+block-height header (`x-cosmos-block-height`), and every Aptos route keeps Aptos's
+ledger-state headers (`x-aptos-chain-id`, `x-aptos-ledger-version`,
+`x-aptos-ledger-timestampusec`, `x-aptos-epoch`, `x-aptos-ledger-oldest-version`,
+`x-aptos-block-height`, `x-aptos-oldest-block-height`, `x-aptos-cursor`). A vendor's edge and
 product headers (`server`, `cf-ray`, its CORS policy, cookies, quota counters) are dropped,
-and so is any header an upstream sends under a router-owned name. A cached reply is filtered
-the same way when it is served.
+and so is any header an upstream sends under a router-owned name. When the router returns a
+node's `429`, it carries the node's status and body but not its `Retry-After`: the router
+reads that header to decide how long to
+[hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and does not
+forward it. The `Date` header is the router's own. A cached reply is filtered the same way
+when it is served, from either cache tier.
 
 ## Operator restrictions
 
