@@ -89,23 +89,28 @@ with different ids shares one entry. The cache stores:
   (briefly), so a known-bad query is not sent again to every node.
 
 What is **not** cached: writes (`eth_sendRawTransaction` and similar), pending/`latest`
-mutable state beyond its short TTL, anything a client marks with
-[`router-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh), a JSON-RPC or
-Tendermint RPC reply whose `result` is `null` or `[]` (a batch with one such element
-included), and the answer to a request pinned to a node with
+mutable state beyond its short TTL, a JSON-RPC or
+Tendermint RPC reply whose `result` is `null` or `[]` (or a batch that includes one), and the answer to a request pinned to a node with
 [`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) or
 [`router-stickiness`](../../api/directives.md#keep-a-session-on-one-node). A `null` or `[]`
 can be a lagging node's answer for data it has not seen yet, so the caller that asked gets
-it and the cache never does: a repeat of such a read reaches a node again. A pinned node's
-answer is that node's view, not the chain's. Each chain's
+it and the cache never does: a repeat of such a read reaches a node again. The same goes
+for a REST reply that answers nothing (`null`, `{}`, or only an error) for a block at or
+below the router's tip, and for a GraphQL reply with an error or with a root field that is
+`null` or `[]`. A pinned node's answer is that node's view, not the chain's. Each chain's
 [spec](../../reference/chains/specs.md) categories decide which methods can be cached at
 all. It is not a setting on the cache.
 
 The cache lookup is skipped for:
 
-- a stateful (write) method, and a method whose answer belongs to the node that gave it,
-  such as its mempool, its peers or its sync status;
-- a request carrying `router-force-cache-refresh`;
+- a stateful (write) method, a method whose answer belongs to the node that gave it, such
+  as its mempool, its peers or its sync status, and a request that each node answers from
+  its own server version or state: GraphQL's `__schema` and `__type`, Sui's
+  `serviceConfig` and `simulateTransaction`, and Sui's gRPC `SimulateTransaction`. The
+  answers to these are not written either;
+- a request carrying
+  [`router-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh). Its answer
+  is written and replaces the entry;
 - a request running [cross-validation](../../configuration/failover/cross-validation.md),
   which needs fresh answers from several nodes to compare;
 - a retry after a node error the cache answered, which would find the same entry again;
@@ -117,10 +122,9 @@ The cache lookup is skipped for:
   does not write the cache either. The answer to a request that only excludes nodes is still
   cached for other requests.
 
-On v1.6.7 and earlier the cache was read first, so on those versions a check of one node
-must also send `router-force-cache-refresh`. On v1.7.0 and earlier a `null` or `[]` result
-was cached (a `null` only for a block above the router's tip), and a pinned request's
-answer was written.
+On v1.6.7 and earlier the cache was read first, so a request that named or kept a node
+could be answered from the cache without reaching that node. On v1.7.1 and earlier a
+`null` or `[]` result could be cached, and a pinned request's answer was written.
 
 ## Tuning flags
 

@@ -39,18 +39,17 @@ The name must be a `direct-rpc` (primary) node. A [backup](../configuration/fail
 
 !!! note "A pinned request is never answered from the cache, and never fills it"
     The router does not read the response cache for a request that carries
-    `router-select-provider`, so the named node answers it, or the request fails over as
-    described above. The node's answer is not written to the cache either: the caller asked
+    `router-select-provider`, so the named node answers it, or the request fails (with
+    `router-select-provider-allow-retry: true`, a retry can go to another node). The answer
+    is not written to the cache either: the caller asked
     for that node's view, and the cache holds the chain's answer. The same holds for
     [`router-stickiness`](#keep-a-session-on-one-node). A request that only excludes nodes
     with [`router-providers-block`](#steer-node-selection) skips the read too, and its answer
     is written.
 
-    On v1.6.7 and earlier, the cache was read first: a pinned request with a warm entry got
-    `Router-Provider-Address: Cached` and never reached the named node, even when that node
-    was unreachable. On those versions, also send [`router-force-cache-refresh`](#force-a-cache-refresh)
-    when the point of the request is the node and not the data. Up to v1.7.0 the pinned
-    node's answer was still written to the cache.
+    On v1.6.7 and earlier, the cache was read first: a pinned request with a warm entry was
+    answered from the cache and never reached the named node, even when that node was
+    unreachable. On v1.7.1 and earlier, the pinned node's answer was still written to the cache.
 
 !!! warning "`Router-Provider-Address` is a response header, not a request directive"
     To pin a request, send **`router-select-provider`**. The router only sends
@@ -69,9 +68,10 @@ curl -X POST http://127.0.0.1:3360 \
 
 To pin a gRPC call, send the same header as call metadata. See [Over gRPC](#over-grpc).
 
-Because the named node always answers, a pinned request also checks that node. Use it for a
+Because only the named node answers, a pinned request also checks that node. Use it for a
 health check, or to compare two nodes on the same query. If the node is unreachable, the
-request fails with an error instead of returning a cached answer.
+request fails with an error instead of returning a cached answer. Do not add
+`router-select-provider-allow-retry` to such a check: with it, a retry can go to another node.
 
 !!! note "A pinned write goes to the pinned node only"
     A write, such as `eth_sendRawTransaction`, is normally sent to every node at once, so one
