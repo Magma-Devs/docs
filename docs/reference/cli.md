@@ -205,6 +205,7 @@ Latency is never shared, because a peer's round-trip says nothing about this pod
 | `--limit-parallel-websocket-connections-per-ip` | `0` (unlimited) | Max parallel WS connections per IP. |
 | `--limit-websocket-connection-idle-time` | `1200` | WS idle timeout (seconds; default 20 min). |
 | `--skip-websocket-verification` | `false` | Connect to ws(s) node urls without running any spec check over them. An upstream with no ws(s) url is served over http either way, without subscriptions, and publishes [`missing-url`](metrics.md#the-websocket-as-its-own-part) on a chain with subscriptions. |
+| `--websocket-upstream-connections-per-url` | `10` | The most WebSocket connections the router opens to one node URL for its subscriptions. An XRP Ledger subscription takes a connection of its own, so this is also how many of them one URL serves at once. One client address (an IPv6 client by its /64) holds at most half this many XRP Ledger subscriptions, and at least one. The count covers every URL of the chain together, and a subscription the client shares with another client counts too. See [backup failover](../configuration/failover/backup.md#websocket-and-grpc-subscriptions). |
 
 ## CORS & HTTP
 
