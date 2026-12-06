@@ -26,7 +26,7 @@ To catch *wrong* data by comparing answers across nodes, see [Cross-validation](
 
 ![Failover pipeline: an integrity check skips a node that is behind the chain head, selection picks Node A, Node A returns a retryable error, the router retries on Node B, and the answer goes back to your app](../../assets/diagrams/failsafe-flow.svg)
 
-The overall timeout (`--default-processing-timeout`) covers the whole pipeline. If it fires, the router returns the most useful result it has. The per-attempt window (`--min-relay-timeout` floor or `lava-relay-timeout` header) sets when the next node is tried. It does not cancel the attempt that is already in flight.
+The overall timeout (`--default-processing-timeout`) covers the whole pipeline. If it fires, the router returns the most useful result it has. The per-attempt window (`--min-relay-timeout` floor or `router-relay-timeout` header) sets when the next node is tried. It does not cancel the attempt that is already in flight.
 
 **JSON-RPC batch requests are not retried or failed over by default.** See [Batch requests](retry.md#batch-requests).
 
@@ -39,11 +39,11 @@ Smart Router's failover settings fall into three groups:
 | Group | Examples | Where tuned |
 |---|---|---|
 | CLI flags | `--set-relay-retry-limit`, `--default-processing-timeout`, `--min-relay-timeout` | startup args |
-| Per-request headers | `lava-relay-timeout`, `lava-select-provider` | HTTP headers or gRPC call metadata. See [Request headers](../../api/directives.md) |
-| Chain-derived defaults | integrity lag threshold, hedge tick | computed from the chain spec; you cannot currently set them in YAML |
+| Per-request headers | `router-relay-timeout`, `router-select-provider` | HTTP headers or gRPC call metadata. See [Request headers](../../api/directives.md) |
+| Chain-derived defaults | integrity lag threshold | chain spec plus `--consistency-block-gap-factor`; hedge timing uses the tunable per-attempt window |
 
 If a setting cannot be tuned, the policy's page says so.
 
 ## Observability
 
-Every policy emits Prometheus metrics on the `--metrics-listen-address` endpoint (default `:7779`). Each policy page names the metric series it emits. The full list is in the [Metrics reference](../../reference/metrics.md). OpenTelemetry traces cover the full relay lifecycle. To send them to your collector, set `OTEL_EXPORTER_OTLP_ENDPOINT`.
+Retry, hedge and cross-validation have dedicated metric series; backup routing has state gauges. Timeout, integrity and circuit breaking use shared metrics and logs. Enable the Prometheus endpoint with `--metrics-listen-address :7779`; the CLI default is `disabled`. The bundled example configs set `metrics-listen-address` to `0.0.0.0:7779`, and Compose publishes that port. Each policy page describes its signals. The full list is in the [Metrics reference](../../reference/metrics.md). OpenTelemetry traces cover the full relay lifecycle. To send them to your collector, set `OTEL_EXPORTER_OTLP_ENDPOINT`.
