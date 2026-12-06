@@ -87,7 +87,7 @@ This holds with and without `--shared-state`.
 |---|---|
 | Two or more calls that must agree: read the head, then fetch that block | **Yes**. This is what it is for |
 | Node-side state tied to one node, such as an `eth_newFilter` id or a subscription handle | **Yes** |
-| Read-your-own-write after `eth_sendRawTransaction` | **Yes**. The write itself then goes to the session's node only, not to every node: a sticky write gives up the broadcast. Send the write without the header if you want the broadcast, and the follow-up reads with it |
+| Read-your-own-write after `eth_sendRawTransaction` | **Yes**. The write itself then goes to one node only, not to every node: a sticky write gives up the broadcast. Send the write without the header if you want the broadcast, and the follow-up reads with it |
 | Independent single reads with no relationship to each other | No. Pinning gives up the optimizer's choice with no benefit |
 | A specific node you already know by name | No. Use [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) |
 
@@ -113,7 +113,7 @@ While the routers roll, a replica still on the older release does not read `rout
 
 ## What happens when the session cannot be honoured
 
-The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer. The one exception is set by configuration: a request for a method the session's node has no URL for (see [above](#a-method-the-sessions-node-has-no-url-for)).
+The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer. There are two exceptions: within one replica, a node taken out of rotation by health checks is replaced (see below), and a request for a method the session's node has no URL for is served by another node (see [above](#a-method-the-sessions-node-has-no-url-for)).
 
 A request fails if the session's node cannot serve it (it is busy, or too far behind the chain head), or if the cache backend that holds the session's choice is unreachable. A node taken out of rotation by health checks is replaced: within one replica, the session moves to a new node. With `--shared-state`, requests fail until the node is back or the session's choice expires.
 
