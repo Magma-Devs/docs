@@ -160,7 +160,7 @@ Before it gives up on blocked nodes, the router lends one switched-off URL to th
 
 ### Pinning
 
-[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked or unknown, the request fails without trying any other node. If the pinned primary was asked and returned an error, the retry goes through normal selection, which can reach a backup.
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked or unknown, the request fails without trying any other node. If the pinned primary was asked and returned an error, the request fails with it. With `router-select-provider-allow-retry: true`, the retry goes through normal selection, which can reach a backup.
 
 ### Sticky sessions
 
@@ -215,7 +215,7 @@ Declare `archive` (and `debug`, `trace`) only on the backup's URL, as in [Method
 | `Router-Provider-Address` on a reply | the node that answered. Compare it with your backup names |
 | `rpc_endpoint_total_relays_serviced{endpoint_id="<backup name>"}` | requests each backup served |
 | `smartrouter_csm_blocked_providers` | how many primaries are blocked. When it reaches your primary count, the backups carry the traffic |
-| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup and at each epoch, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
+| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup, at each epoch and at each verification retry, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
 | `smartrouter_provider_verification_failed{tier="backup"}` | which backup is failing which check right now, and what it lost: an add-on (`scope="service"`), a node url (`scope="url"`) or the whole backup (`scope="provider"`). See [Spec verification failures](../../reference/metrics.md#spec-verification-failures) |
 | `smartrouter health <config> --include-backup` | whether each backup URL and add-on passes its checks |
 

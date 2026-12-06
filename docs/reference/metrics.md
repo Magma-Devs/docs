@@ -17,7 +17,7 @@ The classified-error counter [`smartrouter_errors_total`](#classified-errors-sma
 split by error name and category. See [Error codes](error-codes.md) for the full list of
 names it can carry.
 
-If you run the [dashboard overlay](../deployment/docker-compose.md#add-the-dashboard), it
+If you run the [dashboard](../deployment/dashboard.md), it
 already has pre-built panels for these series. This page is the reference behind them,
 with recipes for building your own.
 
@@ -98,6 +98,8 @@ Starting points. Tune the thresholds to your traffic.
 | Latency regression | p99 recipe `> 2000 for 10m` | Tail latency degraded. |
 | Upstream out of rotation | `max_over_time(smartrouter_csm_provider_blocked[5m]) == 1` | The router blocked a configured upstream, or none of its urls can take a request right now. Use the window rather than `for`: when every upstream of a chain is out, the router releases them all so it has something to serve from, and the instant value can read `0` in the middle of an outage. |
 | Upstream failing a spec check | `time() - min by (spec, apiInterface, provider, tier) (smartrouter_provider_verification_failed{scope="provider"}) > 1800` | A configured upstream has been out for 30 minutes because it fails a spec check (the gauge's `check` label says which). You have fewer upstreams than you configured. The series holds the time the failure started, so no `for` is needed. See [Spec verification failures](#spec-verification-failures). |
+| Chain dark | `smartrouter_endpoint_serving_tier == 0` | No upstream of the chain is registered to serve: every one failed its spec checks. See [Serving tier](#serving-tier). |
+| Backups only | `smartrouter_endpoint_serving_tier == 1` | Every primary failed its spec checks, and backups carry the chain. Restore a primary before a backup fails too. |
 | Cache cold | hit-ratio recipe `< 0.2 for 30m` | The cache is misconfigured or bypassed. This is a cost and latency risk. |
 | RESP cache backend unreachable | `smartrouter_resp_cache_connected == 0 for 5m` | Redis/Valkey is down or rejecting auth. Relays still succeed through the upstreams, so nothing else alerts, but you pay for every read. |
 | Post-finality divergence | `increase(smartrouter_cross_validation_mismatch_total{finality="finalized"}[15m]) > 0` | A node disagreed on *finalized* data. This is a high-signal correctness alert. |
@@ -308,6 +310,19 @@ its latest block stays behind the chain. One url back in rotation brings the ups
 
 An upstream whose urls alone take it out reads `1` on the per-upstream gauge without being
 counted by the two totals, so the count of upstreams at `1` can exceed their sum.
+
+#### Serving tier
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `smartrouter_endpoint_serving_tier` | Gauge | `spec`, `apiInterface` | Which upstreams the router has registered to serve: `2` at least one primary, `1` only backups, `0` none, so the chain is dark. |
+
+It moves when an upstream is taken out or comes back after its spec checks: at startup, at
+an epoch, or at a verification retry. An upstream that was serving is taken out at the second
+failing run in a row, usually the retry about 30 seconds after the epoch that first found it
+failing (see [Spec verification failures](#spec-verification-failures)). It does not follow
+rotation: it stays `2` while blocked primaries leave every request to the backups. Watch
+[`smartrouter_csm_blocked_providers`](#upstream-rotation) for that.
 
 #### Spec verification failures
 
