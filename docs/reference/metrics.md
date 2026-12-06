@@ -5,39 +5,42 @@ description: "Prometheus metrics exposed by Smart Router for routing, cache, and
 
 # Metrics
 
-Every metric the Smart Router exposes over Prometheus, with its type, labels, and
-meaning. Metrics are defined under [`protocol/metrics/`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics),
-except the [rate-limit hold-off](#rate-limit-hold-off) pair, which the registry that owns
-the events emits itself from
+This page lists every metric Smart Router exposes over Prometheus, with its type, labels,
+and meaning, so you can look up any series you see on a dashboard or in an alert.
+
+Metrics are defined under [`protocol/metrics/`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics).
+The exception is the [rate-limit hold-off](#rate-limit-hold-off) pair: the registry that
+owns those events emits them itself from
 [`protocol/holdoff/metrics.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/holdoff/metrics.go).
 
 The classified-error counter [`smartrouter_errors_total`](#classified-errors-smartrouter_errors_) is
-broken down by error name and category; see [Error codes](error-codes.md) for the
-full taxonomy of names it can carry.
+split by error name and category. See [Error codes](error-codes.md) for the full list of
+names it can carry.
 
-Already running the [dashboard overlay](../deployment/docker-compose.md#add-the-dashboard)? It
-ships pre-built panels over these series — this page is the underlying reference and the
-recipes for rolling your own.
+If you run the [dashboard](../deployment/dashboard.md), it
+already has pre-built panels for these series. This page is the reference behind them,
+with recipes for building your own.
 
 ## What to watch
 
-If you only graph a handful of things, graph these:
+If you only graph a few things, graph these:
 
 | Question | Metric(s) |
 | --- | --- |
 | Is the router up and serving? | `smartrouter_overall_health`, `smartrouter_total_relays_serviced` |
 | Are requests failing? | `smartrouter_total_errored`, `smartrouter_errors_total` (by `error_category` / `retryable`) |
 | How fast is it? | `smartrouter_end_to_end_latency_milliseconds` (histogram → p50/p95/p99) |
-| Is a node degrading? | `rpc_endpoint_overall_health`, `rpc_endpoint_end_to_end_latency_milliseconds`, `rpc_endpoint_latest_block`; `rpc_endpoint_url_latest_block` with `rpc_endpoint_url_answered_until_seconds` for one url of a provider that froze ([stuck or down](#telling-a-stuck-url-from-a-down-one)) |
-| How much load does the router itself put on my node? | `rpc_endpoint_tracker_requests_total` (by `kind`) — the router's own polling, separate from the relays you sent it; `rpc_endpoint_tracker_gate_skips_total` (by `source`) — the polls it chose not to send |
-| Is failover working hard? | `smartrouter_retries_total`, `smartrouter_hedge_total` |
-| Is an upstream rate-limiting us? | `smartrouter_rate_limit_holdoffs_total` (by `provider` / `event`), `smartrouter_rate_limit_holdoff_seconds` |
-| Is the cache earning its keep? | `smartrouter_cache_success_total` / `smartrouter_cache_requests_total` |
+| Is an upstream out of rotation, or degrading? | `smartrouter_csm_provider_blocked` (1 = the router sends it no traffic), `rpc_endpoint_end_to_end_latency_milliseconds`, `rpc_endpoint_latest_block`; `rpc_endpoint_url_latest_block` with `rpc_endpoint_url_answered_until_seconds` for one url of a provider that froze ([stuck or down](#telling-a-stuck-url-from-a-down-one)) |
+| Did an upstream fail a spec check, and what did it lose? | `smartrouter_provider_verification_failed` (by `scope` / `check`), `smartrouter_provider_verification_check_failures_total` - see [Spec verification failures](#spec-verification-failures) |
+| How much load does the router itself put on your node? | `rpc_endpoint_tracker_requests_total` (by `kind`) - the router's own polling, separate from the relays you sent it; `rpc_endpoint_tracker_gate_skips_total` (by `source`) - the polls it chose not to send |
+| How often does the router retry or hedge? | `smartrouter_retries_total`, `smartrouter_hedge_total` |
+| Is an upstream rate-limiting you? | `smartrouter_rate_limit_holdoffs_total` (by `provider` / `event`), `smartrouter_rate_limit_holdoff_seconds` |
+| Is the cache helping? | `smartrouter_cache_success_total` / `smartrouter_cache_requests_total` |
 | What do batched calls look like? | `smartrouter_requests_total{method=~"batch:.*"}`, `smartrouter_batch_size` |
 
-## Querying — PromQL recipes
+## Querying - PromQL recipes
 
-Copy-paste starting points (adjust labels / windows to taste).
+Starting points you can copy. Adjust the labels and windows to fit your setup.
 
 ```promql
 # Request error ratio (last 5m)
@@ -59,11 +62,14 @@ sum by (outcome) (rate(smartrouter_cache_failed_total{cache_tier="secondary"}[5m
 sum(rate(smartrouter_retries_total[5m]))
   / sum(rate(smartrouter_total_relays_serviced[5m]))
 
-# Non-retryable (terminal) errors only — usually client/chain problems, not infra
+# Non-retryable (terminal) errors only - usually client/chain problems, not infra
 sum by (error_name) (rate(smartrouter_errors_total{retryable="false"}[5m]))
 
-# Nodes currently unhealthy
-rpc_endpoint_overall_health == 0
+# Upstreams the router is sending no traffic to right now
+smartrouter_csm_provider_blocked == 1
+
+# The same, for any moment in the last 5 minutes (see "Upstream out of rotation" below)
+max_over_time(smartrouter_csm_provider_blocked[5m]) == 1
 
 # Per-node request share (is selection lopsided?)
 sum by (provider_address) (rate(smartrouter_requests_total[5m]))
@@ -83,39 +89,73 @@ sum by (method) (rate(smartrouter_requests_failed_total{method=~"batch:.*"}[5m])
 
 ## Suggested alerts
 
-Starting points — tune thresholds to your traffic.
+Starting points. Tune the thresholds to your traffic.
 
 | Alert | Expression sketch | Why |
 | --- | --- | --- |
-| Router unhealthy | `smartrouter_overall_health == 0 for 1m` | No endpoint is serving. |
+| Router unhealthy | `smartrouter_overall_health == 0 for 1m` | The router reaches no upstream of any chain (see [When readiness changes](#when-readiness-changes)). Upstreams that answer with errors show on the error ratio instead. |
 | High error ratio | error-ratio recipe `> 0.05 for 5m` | Something broke upstream or in config. |
 | Latency regression | p99 recipe `> 2000 for 10m` | Tail latency degraded. |
-| Node down | `rpc_endpoint_overall_health == 0 for 5m` | A configured upstream is out. |
-| Cache cold | hit-ratio recipe `< 0.2 for 30m` | Cache misconfigured or bypassed — cost/latency risk. |
-| RESP cache backend unreachable | `smartrouter_resp_cache_connected == 0 for 5m` | Redis/Valkey is down or rejecting auth. Relays keep succeeding via upstreams, so nothing else alerts — but you are paying for every read. |
-| Post-finality divergence | `increase(smartrouter_cross_validation_mismatch_total{finality="finalized"}[15m]) > 0` | A node disagreed on *finalized* data — high-signal correctness alert. |
-| Vendor-wide rate limit | `increase(smartrouter_rate_limit_holdoffs_total{event="escalated"}[1h]) > 0` | Two of a provider's URLs were held off at once, so the router stopped asking that provider on every chain — you are over an account-wide cap, not a per-endpoint one. |
-| Batch shapes merging | `increase(smartrouter_batch_signature_overflow_total[1h]) > 0` | Clients send more batch shapes than the breakdown can name — shapes are collapsing into `batch:other`. |
+| Upstream out of rotation | `max_over_time(smartrouter_csm_provider_blocked[5m]) == 1` | The router blocked a configured upstream, or none of its urls can take a request right now. Use the window rather than `for`: when every upstream of a chain is out, the router releases them all so it has something to serve from, and the instant value can read `0` in the middle of an outage. |
+| Upstream failing a spec check | `time() - min by (spec, apiInterface, provider, tier) (smartrouter_provider_verification_failed{scope="provider"}) > 1800` | A configured upstream has been out for 30 minutes because it fails a spec check (the gauge's `check` label says which). You have fewer upstreams than you configured. The series holds the time the failure started, so no `for` is needed. See [Spec verification failures](#spec-verification-failures). |
+| Chain dark | `smartrouter_endpoint_serving_tier == 0` | No upstream of the chain is registered to serve: every one failed its spec checks. See [Serving tier](#serving-tier). |
+| Backups only | `smartrouter_endpoint_serving_tier == 1` | Every primary failed its spec checks, and backups carry the chain. Restore a primary before a backup fails too. |
+| Cache cold | hit-ratio recipe `< 0.2 for 30m` | The cache is misconfigured or bypassed. This is a cost and latency risk. |
+| RESP cache backend unreachable | `smartrouter_resp_cache_connected == 0 for 5m` | Redis/Valkey is down or rejecting auth. Relays still succeed through the upstreams, so nothing else alerts, but you pay for every read. |
+| Post-finality divergence | `increase(smartrouter_cross_validation_mismatch_total{finality="finalized"}[15m]) > 0` | A node disagreed on *finalized* data. This is a high-signal correctness alert. |
+| Vendor-wide rate limit | `increase(smartrouter_rate_limit_holdoffs_total{event="escalated"}[1h]) > 0` | Two of a provider's URLs were held off at once, so the router stopped calling that provider on every chain. You are over an account-wide cap, not a per-endpoint one. |
+| Batch shapes merging | `increase(smartrouter_batch_signature_overflow_total[1h]) > 0` | Clients send more batch shapes than the breakdown can name, so shapes are merging into `batch:other`. |
 
 ## Exposition
 
-Metrics are served in Prometheus text format from an HTTP server started by the
-metrics manager.
+The metrics manager starts an HTTP server that serves metrics in Prometheus text format.
 
 | Path | Format | Description |
 | --- | --- | --- |
 | `/metrics` | Prometheus | All registered metrics ([`promhttp.Handler()`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/smartrouter_metrics_manager.go#L647)) |
-| `/metrics/overall-health` | text | `200 Health status OK` if ≥1 endpoint is healthy, else `503 Unhealthy`. Fail-closed at boot: turns `200` once endpoint setup has verified a provider, and health transitions publish immediately. While a chain is unhealthy the router re-probes it every `--relays-health-unhealthy-interval` (default `15s`). |
-| `/metrics/health-overall` | text | Alias of the above (backward-compat path) |
-| `/readyz` | text | Alias of `/metrics/overall-health` for a Kubernetes readiness probe — pulls the pod from the Service without restarting it. |
-| `/livez` | text | Always `200` while the process serves HTTP — liveness only; provider health is deliberately not consulted. |
+| `/metrics/overall-health` | text | `200 Health status OK` if ≥1 chain is healthy, else `503 Unhealthy`. See [When readiness changes](#when-readiness-changes). Fail-closed at boot: it switches to `200` once endpoint setup has verified a provider. Health changes are published immediately. While a chain is unhealthy, the router re-probes it every `--relays-health-unhealthy-interval` (default `15s`). |
+| `/metrics/health-overall` | text | Alias of the above, kept for backward compatibility |
+| `/readyz` | text | Alias of `/metrics/overall-health` for a Kubernetes readiness probe. It removes the pod from the Service without restarting it. |
+| `/livez` | text | Always `200` while the process serves HTTP. Liveness only: it does not check provider health, by design. |
+
+### When readiness changes
+
+`/readyz`, `/metrics/overall-health` and `smartrouter_overall_health` say whether the router
+reaches its upstreams. Each chain and api-interface is healthy or unhealthy, and the router
+is healthy while any one of them is. A health check sends the chain's latest-block request,
+moving to another upstream when a try fails, and ends in one of three verdicts:
+
+| The check gets | Verdict |
+| --- | --- |
+| A result from an upstream | The chain is healthy. |
+| No answer at all: every try timed out, failed to connect, or had no upstream to go to | The chain is unhealthy. |
+| An error, an error status or a rate limit from an upstream | No change. The router reaches that upstream, and every replica sharing it gets the same answer, so it is no reason to take one out of rotation. The answer does not show the chain serves either, so an unhealthy chain stays unhealthy until a check gets a result. |
+
+When the check runs:
+
+- Every `--relays-health-interval` (default `5m`) while the chain is healthy. Each client
+  relay an upstream answers with a result pushes it back, so a busy healthy chain is not
+  probed.
+- Within `--relays-health-unhealthy-interval` (default `15s`) of a client relay that no
+  upstream answered, and of another chain or api-interface of the same router turning
+  unhealthy.
+- Every `--relays-health-unhealthy-interval` while the chain is unhealthy, so recovery shows
+  within it.
+
+A client relay an upstream answered with an error, a cache hit, and a client that hangs up
+change nothing.
+
+!!! tip "An upstream outage keeps the router Ready"
+    When every upstream of a chain answers with errors or rate limits, every replica sees the
+    same thing, so the router stays Ready and `smartrouter_overall_health` stays `1`. Alert on
+    the [error ratio](#suggested-alerts) for that, not on readiness.
 
 ### Configuration
 
 | Flag / env | Default | Effect |
 | --- | --- | --- |
-| `--metrics-listen-address` | `disabled` | Address to expose Prometheus metrics on, e.g. `:7779` or `localhost:7779`. The literal `disabled` turns the metrics server off entirely. |
-| `--optimizer-qos-sampling-interval` | `1s` | How often the optimizer-QoS sampler refreshes the `rpc_optimizer_selection_score` gauge and — when `--usage-otel-enabled` is set — emits `optimizer_qos` events to the OTel usage pipeline. |
+| `--metrics-listen-address` | `disabled` | Address to expose Prometheus metrics on, e.g. `:7779` or `localhost:7779`. The value `disabled` turns the metrics server off completely. |
+| `--optimizer-qos-sampling-interval` | `1s` | How often the optimizer-QoS sampler refreshes the `rpc_optimizer_selection_score` gauge. When `--usage-otel-enabled` is set, it also emits `optimizer_qos` events to the OTel usage pipeline. |
 
 ```bash
 # enable, then scrape
@@ -123,14 +163,14 @@ smartrouter ... --metrics-listen-address ":7779"
 curl http://localhost:7779/metrics
 ```
 
-The flag name and the `disabled` sentinel live in
+The flag name and the `disabled` sentinel value are defined in
 [`flags.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/flags.go#L8-L25).
 
 !!! note "Optimizer scores are always on"
-    The optimizer-QoS client is created unconditionally, so
-    `rpc_optimizer_selection_score` is populated on `/metrics` regardless of
-    telemetry config. Remote shipping of these reports flows through the OTel
-    usage pipeline (`--usage-otel-enabled`), not a dedicated push address.
+    The optimizer-QoS client is always created, so `rpc_optimizer_selection_score`
+    is populated on `/metrics` whatever your telemetry config is. To send these
+    reports to a remote system, the router uses the OTel usage pipeline
+    (`--usage-otel-enabled`), not a dedicated push address.
 
 ### Conventions
 
@@ -139,59 +179,60 @@ The flag name and the `disabled` sentinel live in
   `1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000`.
 - **Attempt histograms** (`retry_attempts`, `hedge_attempts`) use integer buckets `1…10`.
 - **Common labels**:
-    - `spec` — chain spec id (e.g. `ETH1`, `LAV1`).
-    - `apiInterface` — `jsonrpc`, `tendermintrpc`, `rest`, `grpc`.
-    - `endpoint_id` — the configured upstream RPC endpoint.
-    - `provider_address` — node the relay was routed to.
-    - `method` — RPC method name. Batch requests carry a
+    - `spec` - chain spec id (e.g. `ETH1`, `LAV1`).
+    - `apiInterface` - `jsonrpc`, `tendermintrpc`, `rest`, `grpc`, `graphql`.
+    - `endpoint_id` - the configured upstream RPC endpoint.
+    - `provider_address` - node the relay was routed to.
+    - `method` - RPC method name. Batch requests carry a
       [batch signature](#batch-requests) instead, e.g. `batch:eth_call+eth_getBalance`.
-    - `function` — the RPC method / REST path the relay invoked, as carried by the
-      latency histograms and relay counters (same values as `method`; `sum by (...)`
-      over it gives the aggregate). Requests to methods outside the spec appear as
-      `Default-<method>`.
+    - `function` - the RPC method or REST path the relay called. The latency
+      histograms and relay counters carry it. It has the same values as `method`;
+      `sum by (...)` over it gives the aggregate. Requests to methods outside the
+      spec appear as `Default-<method>`.
 - **Boolean gauges** encode `1 = true / healthy / present`, `0 = false / unhealthy / absent`.
+  The exception is `smartrouter_csm_provider_blocked`, where `1` means the upstream is out of
+  rotation.
 - **Protocol version** gauges encode `major*1e6 + minor*1e3 + patch`.
 - Metrics are registered with `registerOrReuse`, which returns the already-registered
-  collector instead of panicking on a duplicate — so re-registration (e.g. across test
-  runs sharing the default registry) is safe.
+  collector instead of panicking on a duplicate. So re-registration (e.g. across test
+  runs that share the default registry) is safe.
 
-### Counting semantics — relays vs client requests
+### Counting semantics - relays vs client requests
 
-Verified against a live router with a controlled load; these distinctions matter for
-any dashboard or alert built on the request counters:
+Any dashboard or alert built on the request counters depends on these distinctions.
+They were verified against a live router under a controlled load:
 
 - **`smartrouter_requests_total` counts *relays*, not client requests.** A
-  cross-validated request increments it once per participant, cache-served requests
-  appear under `provider_address="Cached"`, and the router's own chain-tracker /
-  verification traffic lands in it even with zero client load. Use it for
+  cross-validated request increments it once per participant. Cache-served requests
+  appear under `provider_address="Cached"`. The router's own chain-tracker and
+  verification traffic also lands in it, even with zero client load. Use it for
   per-provider and relay-level views.
 - **`smartrouter_end_to_end_latency_milliseconds_count` increments exactly once per
-  client request** (cache hits included, internal probes excluded) — it is the honest
-  source for "requests served" and RPS, and its `function` label doubles as the
+  client request** (cache hits included, internal probes excluded). It is the
+  accurate source for "requests served" and RPS. Its `function` label also gives the
   per-method breakdown.
 - **`requests_success_total` is transport-level success.** An upstream that answers
   with a JSON-RPC *error object* (invalid params, method not found, execution
-  reverted) still counts as a successful relay — the error is recorded separately in
-  `node_errors_total` and the classified `smartrouter_errors_total`. `total −
-  success` therefore measures transport/routing failures, not "callers who got an
-  error".
+  reverted) still counts as a successful relay. The error is recorded separately in
+  `node_errors_total` and the classified `smartrouter_errors_total`. So `total −
+  success` measures transport and routing failures, not "callers who got an error".
 - **Consistency counters:** `consistency_total` = reads that enforced a minimum seen
   block, `consistency_success_total` = checks that **passed**, and
-  `consistency_failed_total` = stale responses actually caught. Lazily-registered
+  `consistency_failed_total` = stale responses actually caught. Lazily registered
   families (retries, hedge, cache, cross-validation, ws, classified errors) are
-  absent from `/metrics` until the feature first fires — an absent family means zero
+  absent from `/metrics` until the feature first fires. An absent family means zero
   events, not missing instrumentation.
 
 ---
 
 ## Smart Router metrics
 
-These are the metrics specific to running as a Smart Router, defined in
-[`smartrouter_metrics_manager.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/smartrouter_metrics_manager.go).
-They split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
+These metrics are specific to running as a Smart Router. They are defined in
+[`smartrouter_metrics_manager.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/smartrouter_metrics_manager.go)
+and split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
 (`smartrouter_*`) families.
 
-### Endpoint-scoped — `rpc_endpoint_*`
+### Endpoint-scoped - `rpc_endpoint_*`
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
@@ -199,7 +240,6 @@ They split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
 | `rpc_endpoint_total_errored` | Counter | `spec`, `apiInterface`, `endpoint_id`, `function` | Errored relays for this endpoint. |
 | `rpc_endpoint_requests_in_flight` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `function` | Relays currently in flight to this endpoint. |
 | `rpc_endpoint_end_to_end_latency_milliseconds` | Histogram | `spec`, `apiInterface`, `endpoint_id`, `function` | End-to-end latency per function for this endpoint. |
-| `rpc_endpoint_overall_health` | Gauge | `spec`, `apiInterface`, `endpoint_id` | Endpoint health (1 healthy / 0 unhealthy). |
 | `rpc_endpoint_overall_health_breakdown` | Gauge | `spec`, `apiInterface` | Aggregate health per chain/interface. |
 | `rpc_endpoint_selection_score` | Gauge | `spec`, `apiInterface`, `endpoint_id`, `score_type` | Selection scores by `score_type` (availability / latency / sync / stake / composite). |
 | `rpc_endpoint_latest_block` | Gauge | `spec`, `apiInterface`, `endpoint_id` | Latest block reported by the endpoint. |
@@ -210,32 +250,31 @@ They split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
 | `rpc_endpoint_fetch_block_fails` | Counter | `spec`, `apiInterface`, `endpoint_id` | Failed specific-block fetches. |
 | `rpc_endpoint_fetch_latest_success` | Counter | `spec`, `apiInterface`, `endpoint_id` | New-block **detections** by the chain tracker, not successful requests. |
 | `rpc_endpoint_fetch_block_success` | Counter | `spec`, `apiInterface`, `endpoint_id` | Successful specific-block fetches. |
-| `rpc_endpoint_tracker_requests_total` | Counter | `spec`, `apiInterface`, `endpoint_id`, `kind` | Requests the chain tracker actually sent upstream, by `kind` — `latest_block`, or `block_hash` (zero unless [`--enable-fork-detection`](cli.md#polling-relief)). The only metric that measures tracker **request volume**. |
-| `rpc_endpoint_tracker_gate_skips_total` | Counter | `spec`, `apiInterface`, `endpoint_id`, `source` | Poll ticks the tracker skipped because the upstream's tip was already fresh, by `source` — `relay` (served traffic in the last block time) or `peer` (another replica's poll, shared via [`--shared-state`](cli.md#cache-shared-state)). The complement of `requests_total`: together they account for every tick. |
-| `rpc_endpoint_tracker_gate_errors_total` | Counter | `spec`, `apiInterface`, `endpoint_id`, `op` | Failed calls the fleet gate made to the cache's observation store, by `op` — `fetch` or `publish`. A failed fetch falls back to a local poll; a failed publish costs a peer one real poll. Rises when the sidecar predates the observation RPC. |
+| `rpc_endpoint_tracker_requests_total` | Counter | `spec`, `apiInterface`, `endpoint_id`, `kind` | Requests the chain tracker actually sent upstream, by `kind`: `latest_block`, or `block_hash` (zero unless [`--enable-fork-detection`](cli.md#polling-relief)). This is the only metric that measures tracker **request volume**. |
+| `rpc_endpoint_tracker_gate_skips_total` | Counter | `spec`, `apiInterface`, `endpoint_id`, `source` | Poll ticks the tracker skipped because the upstream's tip was already fresh, by `source`: `relay` (served traffic in the last block time) or `peer` (another replica's poll, shared via [`--shared-state`](cli.md#cache-shared-state)). It is the complement of `requests_total`: together they account for every tick. |
+| `rpc_endpoint_tracker_gate_errors_total` | Counter | `spec`, `apiInterface`, `endpoint_id`, `op` | Failed calls the fleet gate made to the cache's observation store, by `op`: `fetch` or `publish`. A failed fetch falls back to a local poll. A failed publish costs a peer one real poll. It rises when the sidecar is older than the observation RPC. |
 
 On a multi-replica deployment with `--shared-state`, the fleet-wide
 `sum(rate(rpc_endpoint_tracker_requests_total{kind="latest_block"}[5m]))` for an upstream
 should settle near a single replica's worth, and `source="peer"` skips should be non-zero on
-every replica. `peer` stuck at zero with the flag on means one of three things: the router is
-on the [RESP backend](../deployment/cache/redis.md#caveats), which has no peer gate at all; the
-replicas are not reaching the same cache; or the cache is reached but the calls fail, for
-example a sidecar older than the router. `rpc_endpoint_tracker_gate_errors_total` tells the
-last apart from the other two — a failing store raises it, a fleet with nothing to share
-leaves it flat.
+every replica. If `peer` stays at zero with the flag on, there are two possible causes: the
+replicas are not reaching the same cache, or the cache is reached but the calls fail, for
+example because the sidecar is older than the router.
+`rpc_endpoint_tracker_gate_errors_total` tells them apart. A failing store raises it; a
+fleet with nothing to share leaves it flat.
 
-Two caveats when reading the chain-tracker counters:
+Keep two things in mind when you read the chain-tracker counters:
 
 - **`fetch_latest_success` can read *higher* with fork detection off.** With the
-  flag on, a failed block-hash fetch aborts the poll cycle before the new-block
-  callback fires, so endpoints with flaky hash fetches under-count detections;
-  with it off, every detected block is recorded. A rise after disabling the flag
-  is recovered counting, not extra load.
+  flag on, a failed block-hash fetch stops the poll cycle before the new-block
+  callback fires. So endpoints with unreliable hash fetches under-count detections.
+  With the flag off, every detected block is recorded. A rise after you disable the
+  flag means the counter now records detections it used to miss, not extra load.
 - **`endpoint_id` holds a provider name, and several providers can share one
   physical URL.** The tracker polls per provider, so a bare `sum()` over
   `rpc_endpoint_tracker_requests_total` counts one physical request once per
-  provider sharing that URL. When estimating the load on a metered node, keep
-  the `endpoint_id` breakdown (or dedupe by URL) instead of summing blindly.
+  provider sharing that URL. When you estimate the load on a metered node, keep
+  the `endpoint_id` breakdown (or dedupe by URL) instead of summing everything.
 
 #### Telling a stuck url from a down one
 
@@ -281,7 +320,7 @@ tracker is removed loses its series.
 | --- | --- | --- | --- |
 | `rpc_optimizer_selection_score` | Gauge | `spec`, `endpoint_id`, `score_type` | Periodic optimizer selection score per node, by `score_type`. |
 
-### Router-scoped — `smartrouter_*`
+### Router-scoped - `smartrouter_*`
 
 #### Core relay & health
 
@@ -290,10 +329,205 @@ tracker is removed loses its series.
 | `smartrouter_total_relays_serviced` | Counter | `spec`, `apiInterface`, `function` | Relays served by the router. |
 | `smartrouter_total_errored` | Counter | `spec`, `apiInterface`, `function` | Errored relays. |
 | `smartrouter_end_to_end_latency_milliseconds` | Histogram | `spec`, `apiInterface`, `function` | Router-level end-to-end latency. |
-| `smartrouter_overall_health` | Gauge | — | Overall router health (1 / 0). |
+| `smartrouter_overall_health` | Gauge | - | Overall router health (1 / 0). |
 | `smartrouter_overall_health_breakdown` | Gauge | `spec`, `apiInterface` | Per-chain/interface health. |
 | `smartrouter_latest_block` | Gauge | `spec`, `apiInterface` | Latest block known to the router. |
+| `smartrouter_chain_idle` | Gauge | `spec`, `apiInterface` | `1` while the chain is idle (no client request within `--chain-tracker-idle-after`, polls paused), `0` while active. Absent when idle mode is off. See [Pausing an idle chain](cli.md#pausing-an-idle-chain). |
 | `smartrouter_protocol_version` | Gauge | `version` | Encoded protocol version. |
+
+#### Upstream rotation
+
+An upstream is in rotation while the router can send it a request. It leaves rotation when
+the router blocks it (every request it was picked for found no url to use) or when none of its
+urls can take a request: a url is disabled after too many straight failures and held out while
+its latest block stays behind the chain. One url back in rotation brings the upstream back.
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `smartrouter_csm_provider_blocked` | Gauge | `spec`, `apiInterface`, `provider_address` | Whether the router is sending this upstream traffic: `1` = out of rotation (blocked, or no url can take a request right now), `0` = at least one url in rotation. Covers primary and backup upstreams, and is republished every second from the router's own state, so it never sticks. The label is the upstream's configured name, never its url. A rate-limit hold-off does not show here; see [rate-limit hold-off](#rate-limit-hold-off). |
+| `smartrouter_csm_blocked_providers` | Gauge | `spec`, `apiInterface` | How many primary upstreams the router has blocked. Non-zero means the chain is degraded. |
+| `smartrouter_csm_blocked_backup_providers` | Gauge | `spec`, `apiInterface` | How many backup upstreams the router has blocked. |
+
+An upstream whose urls alone take it out reads `1` on the per-upstream gauge without being
+counted by the two totals, so the count of upstreams at `1` can exceed their sum.
+
+#### Serving tier
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `smartrouter_endpoint_serving_tier` | Gauge | `spec`, `apiInterface` | Which upstreams the router has registered to serve: `2` at least one primary, `1` only backups, `0` none, so the chain is dark. |
+
+It moves when an upstream is taken out or comes back after its spec checks: at startup, at
+an epoch, or at a verification retry. An upstream that was serving is taken out at the second
+failing run in a row, usually the retry about 30 seconds after the epoch that first found it
+failing (see [Spec verification failures](#spec-verification-failures)). It does not follow
+rotation: it stays `2` while blocked primaries leave every request to the backups. Watch
+[`smartrouter_csm_blocked_providers`](#upstream-rotation) for that.
+
+#### Spec verification failures
+
+At startup and at each epoch, the router runs the chain spec's checks against every upstream:
+the chain id, how much history the node keeps, each add-on, and so on. A failed check costs only
+what the spec says it covers. These two series show what is switched off, and why.
+
+Each check in the spec has a severity, which says what its failure costs:
+
+| Severity | What a failed check costs |
+| --- | --- |
+| `Fail` | The node url, and the whole upstream when it has no url left. |
+| `PartialFail` | Only the add-on or extension the check covers (`archive`, `debug`, ...). The upstream keeps serving everything else. |
+| `Warning` | Nothing. The router publishes and logs the failure so you see it. |
+
+A check whose spec sets no severity takes the default for where it sits: `Fail` for a basic
+check (one with no add-on or extension, such as the chain id), and `PartialFail` for an add-on
+or extension check. An add-on check the spec marks `Fail` makes the add-on mandatory: its
+failure takes out the node url. `PartialFail` on a basic check has nothing smaller to switch
+off, so it acts as `Fail`. A severity name the router does not know reads as the default, and
+the router logs a warning that names it.
+
+| Metric | Type | Labels | Description |
+| --- | --- | --- | --- |
+| `smartrouter_provider_verification_failed` | Gauge | `spec`, `apiInterface`, `provider`, `tier`, `scope`, `service`, `check`, `severity` | One series per check an upstream is failing, while the router keeps something switched off for it or the check is a `Warning`. The value is the unix time, in seconds, the failure started. For a node url or an upstream taken out at a re-check, that is the run that took it out, the second in a row (see below). The first failed run shows only in [`/debug/verification`](#verification-state-on-the-debug-server), as its retry's `pendingSince`. The series is removed when the check passes again. |
+| `smartrouter_provider_verification_check_failures_total` | Counter | as `smartrouter_provider_verification_failed` | Failed check runs, one per run, including a first failure the router forgives (see below). A retry counts only the checks it ran. A run the upstream answered with a rate limit decided nothing and is not counted. Neither is `missing-url` nor `not-run`, because neither ran a check. |
+
+| Label | Values |
+| --- | --- |
+| `provider` | The upstream's configured name. No series carries a node url. |
+| `tier` | `static` for a primary upstream, `backup` for a backup. |
+| `scope` | What the failure switched off. `provider`: the whole upstream is out of rotation, because it failed at startup or a later re-check took it out. `service`: the upstream still serves, but without the add-on or extension in `service`. `url`: the upstream still serves, but one of its node urls was refused: the whole url when `service` is empty, else only for `service`, which another url of the upstream still serves. `none`: a `Warning` check is failing, and nothing was switched off. |
+| `service` | The add-on or extension that was switched off (`archive`, `debug`, ...), or `websocket` for the upstream's subscriptions (see [The websocket](#the-websocket-as-its-own-part) below). For `scope="none"`, the add-on or extension the failing check covers. Empty for `scope="provider"`, for an http(s) url refused whole, and for a basic check. |
+| `severity` | What the failure cost, which is not always the check's own severity. `Fail` when it took an http(s) node url or the whole upstream out. `PartialFail` when it switched off only `service`, so a ws(s) url refused by a `Fail` check reads `PartialFail`. `Warning` when it switched off nothing. |
+| `check` | The spec check that failed, by the name the spec gives it (`chain-id`, `pruning`, ...). These are the names [`skip-verifications`](../configuration/config-file.md#node-urls-per-url-options) takes. Or one of the names in the next table. |
+
+| `check` | Meaning |
+| --- | --- |
+| `connect` | The router could not connect to the node url. |
+| `config` | The configured urls cannot work as given: there is no http(s) url, or none that serves the chain's root path. |
+| `latest-block` | A check needs the url's latest block, and reading it failed. |
+| `unsupported-addon` | The node url names an add-on the chain's spec does not define. The router ignores that name, and the url serves the rest. The series carries the name as `service`. Only a url that serves its add-ons alone (`standalone-addons`) and names no add-on the spec defines is refused whole, as `unknown`, because it has nothing left to serve. |
+| `missing-url` | Always `service="websocket"`, `scope="service"`, `PartialFail`: the upstream has no ws(s) url on a chain with subscriptions. It serves everything else over http. Nothing ran and no retry is scheduled, because only a config change can fix it. The gauge shows it, the counter never does. |
+| `not-run` | The check never started, because the upstream's checks ran out of time first. It says nothing about the check itself, so it takes away nothing that was serving: an upstream that serves keeps its place, an add-on keeps the result of the run before, and an upstream out of rotation keeps the check it last failed. At startup, a node url whose basic checks did not run is refused, and an add-on whose check did not run is served unchecked. |
+| `rate-limited` | The upstream has been out since startup, and so far it has only answered with rate limits. The gauge shows it, the counter never does. |
+| `unknown` | No check is named for the failure: the upstream is out of rotation with no check on record, or a url was refused for a reason no check names, such as a `standalone-addons` url left with nothing to serve. |
+
+**Retries.** A failed check is retried without waiting for the next epoch:
+
+- The first retry comes [`--verification-retry-delay`](cli.md#lifecycle-health) (default `30s`)
+  after the run that found the check failing. Each retry that still finds it failing doubles
+  the wait, up to [`--verification-retry-max-delay`](cli.md#lifecycle-health) (default `15m`).
+  Each wait is stretched by up to 20% at random, so routers that lost the same node do not
+  retry it at the same moment. A retry never comes before the upstream's
+  [rate-limit hold-off](#rate-limit-hold-off) ends.
+- Each failing check has its own schedule. A retry runs only the checks that are due, on each
+  node url that failed them, and keeps every other result from the run before. With `debug` and
+  `archive` both failing, each is retried on its own schedule, and the checks that pass, such
+  as the chain id, are not run again before the next epoch. A url the router could not connect
+  to is retried by its dial alone: that url alone is dialed and checked again, and the
+  upstream's other urls keep their results. So is a url a run left out while the upstream's
+  rate-limit hold-off lasted. Any other failure no single check owns is retried with every
+  check of the upstream.
+- The epoch re-check still runs every check, and counts as a retry for each check it finds
+  failing. So at the longest wait, a failing check runs about once an epoch.
+- While a chain has nothing serving, every upstream out of rotation is retried with all its
+  checks, from 2 seconds, doubling up to 3 minutes.
+- A `Warning` check and an add-on name the spec does not define get no retry of their own: the
+  epoch checks them again. A missing websocket url is not retried at all.
+
+When a series appears and when it clears:
+
+- **At startup**, a failure is published as soon as the check fails.
+- **An add-on or extension** is switched off at its first failed run. **A node url or an
+  upstream that was serving** is taken out only after two runs in a row find it failing: the
+  first, then the retry of what failed, about 30 seconds later, or the epoch if it comes first.
+  A retry that keeps the failing result without running that check again does not count, and
+  neither does a run whose failing checks ran out of time before they started (`not-run`). The
+  counter shows both runs. The gauge shows the failure from the second run on.
+- **A series clears** at the first retry or epoch that finds the check passing. After the node
+  recovers, that takes at most the check's current wait: in a long outage,
+  `--verification-retry-max-delay` plus up to 20%, or less when the next epoch comes first.
+- **An upstream that moves to another check** in the same `scope` and `service` keeps its start
+  time. A node that first refused connections and then returned the wrong chain id has one
+  failure, not two.
+- **A `Warning` check** publishes a `scope="none"` series while it fails. Each one has its own
+  start time.
+
+`smartrouter_endpoint_serving_tier` drops only when a whole tier is gone, so one upstream that
+fails its checks while others serve does not move it. These series are the per-upstream view.
+They name the upstream, not the url: to see which node url failed, run
+[`smartrouter health <config>`](cli.md#subcommands).
+
+```promql
+# Switched off for more than 30 minutes, per upstream and what it lost
+time() - min by (spec, apiInterface, provider, tier, scope, service) (
+  smartrouter_provider_verification_failed{scope!="none"}) > 1800
+
+# Failed check runs in the last hour, per upstream and check (forgiven first failures included)
+sum by (spec, apiInterface, provider, check) (
+  increase(smartrouter_provider_verification_check_failures_total[1h]))
+```
+
+The first query takes the earliest start across checks, so a failure that moves to another
+check keeps its start and does not reset an alert. The value already holds the start time, so
+an alert on it needs no `for`. Keep the threshold above `--verification-retry-max-delay` plus
+20%, or above one epoch if that is shorter (15 minutes by default): a recovered upstream keeps
+its series until its next retry or epoch passes.
+`scope!="none"` leaves out `Warning` checks, which switch nothing off.
+
+##### The websocket as its own part
+
+A ws(s) node url carries only subscriptions, so the router treats the websocket as one of the
+upstream's parts, `service="websocket"`, like an add-on:
+
+- A refused ws(s) url is published as `service="websocket"`, `PartialFail`. It is
+  `scope="service"` when the upstream has no ws(s) url left, so it serves no subscriptions, and
+  `scope="url"` while another of its ws(s) urls still serves them. The upstream keeps serving
+  everything else over http.
+- An upstream with no ws(s) url on a chain with subscriptions serves everything else over http,
+  and publishes `check="missing-url"`.
+- [`--skip-websocket-verification`](cli.md#websocket) stops the router from running checks over
+  ws(s) urls: it only connects to them, and refuses one it cannot connect to (`check="connect"`).
+  The flag does not hide `missing-url`, because it does not give an upstream a ws(s) url it
+  lacks.
+
+##### Verification logs
+
+Each change is logged once, not on every retry:
+
+- `verification check failing` when a check starts failing, at `error` level, or `warn` for a
+  `Warning` check and for `missing-url`. It carries `chain`, `apiInterface`, `tier`,
+  `provider`, `scope`, `service`, `check`, `severity` and `since` (when the failure started),
+  and `previousCheck` when the failure moved from another check in the same `scope` and
+  `service`.
+- `verification check passes again` at `info` level, with the same fields and `failedFor`.
+
+No line carries a node url.
+
+##### Verification state on the debug server
+
+You can also read what every upstream is failing without the metrics port, at
+`GET /debug/verification` on the debug server (`--debug-address`). It returns, per chain, each
+configured upstream with what it is failing and when each failing check is retried next:
+
+```json
+{"chains": [{"chain": "ETH1", "apiInterface": "jsonrpc",
+   "providers": [{"provider": "node-a", "tier": "static", "inPairing": true,
+     "failing": [{"scope": "service", "service": "archive", "check": "pruning",
+                  "severity": "PartialFail", "since": "2026-11-08T10:00:00Z"}],
+     "retries": [{"check": "pruning", "extension": "archive", "attempts": 2,
+                  "pendingSince": "2026-11-08T10:00:00Z",
+                  "nextRetryAt": "2026-11-08T10:01:30Z"}]}]}],
+ "retryDelay": "30s", "retryMaxDelay": "15m0s"}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `retryDelay`, `retryMaxDelay` | `--verification-retry-delay` and `--verification-retry-max-delay` as set. A `retryDelay` of `0s` means the default `30s`. |
+| `inPairing` | Whether the upstream is registered to serve. `false` for an upstream with a `scope="provider"` failure. An upstream that `smartrouter_csm_provider_blocked` shows blocked is still `true`. |
+| `failing` | The series `smartrouter_provider_verification_failed` publishes for the upstream. `since` is the gauge's value, as a time. |
+| `retries` | One entry per check on the retry schedule, the next one due first. `check`, `addon` and `extension` name the spec check and the add-on and extension it covers. `check` is `connect` for a url the router could not connect to, or one a run left out during a rate-limit hold-off: its next retry dials that url alone. `wholePass` is `true` instead for another failure no single check owns: its next retry runs every check of the upstream. `attempts` is how many runs in a row found it failing or were kept from answering by a rate limit, `pendingSince` when it started failing, and `nextRetryAt` when the next retry is due. |
+
+Times are RFC 3339. An upstream with nothing failing and nothing to retry has two empty lists.
+No field carries a node url.
 
 #### WebSocket
 
@@ -305,9 +539,9 @@ tracker is removed loses its series.
 
 #### Request breakdown
 
-`requests_total` = `success` + `failed`. `read`/`write` partition by statefulness;
-`debug_trace` and `archive` are orthogonal addon flags; `batch` is mutually exclusive
-with read/write.
+`requests_total` = `success` + `failed`. `read`/`write` split requests into stateless
+and stateful. `debug_trace` and `archive` are independent addon flags. A request counted
+as `batch` is not counted as read or write.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
@@ -331,25 +565,25 @@ sorted set of distinct sub-methods, prefixed `batch:`.
 [eth_call]                       →   method="eth_call"
 ```
 
-The signature identifies the *shape* of a batch, not its contents in order: two batches
-with the same set of methods share a series regardless of how the elements were ordered
-or how many times each repeated. Element count lives in `smartrouter_batch_size`, which
-keeps the label space bounded by the number of method *combinations* your clients send
-rather than the number of batches they send.
+The signature identifies the *shape* of a batch, not its contents in order. Two batches
+with the same set of methods share a series, whatever the order of the elements and
+however many times each one repeats. The element count is in `smartrouter_batch_size`.
+This keeps the label space limited by the number of method *combinations* your clients
+send, not by the number of batches they send.
 
-Single-method requests are unaffected — `method="eth_call"` means one `eth_call`. So
-`method=~"batch:.*"` and `method!~"batch:.*"` split batch from single traffic cleanly,
-and because the signature rides the normal `method` label, every per-method view
-(success rate, latency, per-provider share) works per batch shape too.
+Single-method requests are unaffected: `method="eth_call"` means one `eth_call`. So
+`method=~"batch:.*"` and `method!~"batch:.*"` cleanly split batch traffic from single
+traffic. Because the signature uses the normal `method` label, every per-method view
+(success rate, latency, per-provider share) also works per batch shape.
 
-Cache hits included: a batch served from the router's cache keeps its signature and,
-like every cached relay, lands under `provider_address="Cached"` (see
-[counting semantics](#counting-semantics-relays-vs-client-requests)) — so a per-provider
-slice of a batch shape lists that pseudo-provider alongside the real nodes, and its
-sizes are observed in `smartrouter_batch_size` like any other batch.
+Cache hits work the same way. A batch served from the router's cache keeps its signature
+and, like every cached relay, lands under `provider_address="Cached"` (see
+[counting semantics](#counting-semantics-relays-vs-client-requests)). So a per-provider
+view of a batch shape lists that pseudo-provider next to the real nodes. Its sizes are
+recorded in `smartrouter_batch_size` like any other batch.
 
 A one-element batch produces the same label as a plain single request and is not counted
-in `smartrouter_batch_size`; `smartrouter_requests_batch_total` still identifies it as a
+in `smartrouter_batch_size`. `smartrouter_requests_batch_total` still identifies it as a
 batch.
 
 | Metric | Type | Labels | Description |
@@ -358,8 +592,8 @@ batch.
 | `smartrouter_batch_signature_overflow_total` | Counter | `spec`, `reason` | Batches whose signature landed in `batch:other`. `reason="cap"`: the chain reached its limit of 64 distinct signatures. `reason="wide"`: one batch mixed more than 8 distinct methods. |
 
 While `smartrouter_batch_signature_overflow_total` is zero, the batch-shape breakdown is
-complete. Once it climbs, some shapes are being merged into `batch:other` — the other
-series stay accurate, but the breakdown no longer names every shape.
+complete. Once it rises, some shapes are merged into `batch:other`. The other series
+stay accurate, but the breakdown no longer names every shape.
 
 #### Errors
 
@@ -379,23 +613,23 @@ series stay accurate, but the breakdown no longer names every shape.
 
 #### Rate-limit hold-off
 
-When an upstream answers `429` the router stops asking it for a while instead of
-retrying into the limit — see [Rate-limited upstreams](../configuration/failover/retry.md#rate-limited-upstreams)
-for the behaviour. These two series are emitted by the hold-off registry itself, so
-every path that talks upstream (relays, spec re-verification, recovery probes, WebSocket
-subscriptions) is covered. A rate-limited relay is released with no QoS sample in either
-direction, so a vendor cap does not show up in `rpc_endpoint_selection_score`; this pair
-is the direct signal that an upstream is refusing you for load.
+When an upstream answers `429`, the router stops sending it requests for a while instead
+of retrying into the limit. See [Rate-limited upstreams](../configuration/failover/retry.md#rate-limited-upstreams)
+for the behaviour. The hold-off registry emits these two series itself, so they cover
+every path that talks to an upstream (relays, spec re-verification, recovery probes,
+WebSocket subscriptions). A rate-limited relay is released with no QoS sample in either
+direction, so a vendor cap does not show up in `rpc_endpoint_selection_score`. This pair
+is the direct signal that an upstream is refusing you because of load.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_rate_limit_holdoffs_total` | Counter | `provider`, `event` | Hold-off registry events. `event` is the closed set `recorded` (a `429` held an endpoint off), `escalated` (the hold-off widened to the whole provider — counted once on the transition, not per refresh), `cleared` (an answer dropped a standing penalty — not counted when there was nothing to clear). |
-| `smartrouter_rate_limit_holdoff_seconds` | Histogram | `provider` | Applied hold-off duration per `recorded` event, in **seconds** (buckets `15, 30, 60, 120, 300, 600, 1800, 3600` — not the shared millisecond latency buckets). Shows how long upstreams' `Retry-After` values are against the exponential default. |
+| `smartrouter_rate_limit_holdoffs_total` | Counter | `provider`, `event` | Hold-off registry events. `event` is the closed set `recorded` (a `429` held an endpoint off), `escalated` (the hold-off widened to the whole provider; counted once on the transition, not per refresh), `cleared` (an answer removed a standing penalty; not counted when there was nothing to clear). |
+| `smartrouter_rate_limit_holdoff_seconds` | Histogram | `provider` | Applied hold-off duration per `recorded` event, in **seconds** (buckets `15, 30, 60, 120, 300, 600, 1800, 3600`, not the shared millisecond latency buckets). Shows how long upstreams' `Retry-After` values are compared with the exponential default. |
 
 `provider` is the configured provider name on the relay, probe, and re-verification
 paths. The WebSocket-subscription path has no provider name and keys the registry by
-node URL; those keys are reduced to `scheme://host` before they become a label, because
-node URLs can embed API keys in their path or query and a credential must never reach a
+node URL. Those keys are reduced to `scheme://host` before they become a label. Node URLs
+can contain API keys in their path or query, and a credential must never reach a
 Prometheus series.
 
 ```promql
@@ -430,8 +664,8 @@ histogram_quantile(0.9,
 | `smartrouter_cross_validation_failed_total` | Counter | `spec`, `apiInterface`, `method` | Requests that failed to reach consensus. |
 | `smartrouter_cross_validation_provider_agreements_total` | Counter | `spec`, `apiInterface`, `method`, `provider_address` | Times a node agreed with consensus. |
 | `smartrouter_cross_validation_provider_disagreements_total` | Counter | `spec`, `apiInterface`, `method`, `provider_address` | Times a node disagreed with consensus. |
-| `smartrouter_cross_validation_mismatch_total` | Counter | `spec`, `apiInterface`, `method`, `group`, `finality` | **Content outliers** by group: one increment per distinct outlier group per successful deterministic cross-validation request (a response whose `SHA256(reply.data)` diverged from the reached consensus). Only emitted when a quorum was reached. `finality` is `finalized` / `not_finalized` / `unknown`; post-finality divergence is the high-signal alert. Bounded cardinality (keyed by operator-defined `group`, not node address). |
-| `smartrouter_cross_validation_failures_total` | Counter | `spec`, `apiInterface`, `method`, `reason` | **Failures by reason** — the by-reason breakdown of `cross_validation_failed_total` (which stays unlabeled, so existing dashboards are unaffected). `reason` is a closed enum: quorum-time `no-agreement` / `insufficient-responses` / `diversity-unmet` / `group-quorum-unmet`, or request-time structural `insufficient-capacity` / `insufficient-groups`. Separates a structural failure (client should fall back) from a quorum disagreement (a retry may help). |
+| `smartrouter_cross_validation_mismatch_total` | Counter | `spec`, `apiInterface`, `method`, `group`, `finality` | **Content outliers** by group: one increment per distinct outlier group per successful deterministic cross-validation request (a response whose `SHA256(reply.data)` diverged from the reached consensus). Emitted only when a quorum was reached. `finality` is `finalized` / `not_finalized` / `unknown`; post-finality divergence is the high-signal alert. Cardinality is bounded (keyed by operator-defined `group`, not node address). |
+| `smartrouter_cross_validation_failures_total` | Counter | `spec`, `apiInterface`, `method`, `reason` | **Failures by reason**: the by-reason breakdown of `cross_validation_failed_total` (which stays unlabeled, so existing dashboards are unaffected). `reason` is a closed enum: quorum-time `no-agreement` / `insufficient-responses` / `diversity-unmet` / `group-quorum-unmet`, or request-time structural `insufficient-capacity` / `insufficient-groups`. It separates a structural failure (client should fall back) from a quorum disagreement (a retry may help). |
 
 #### Cache
 
@@ -440,11 +674,11 @@ histogram_quantile(0.9,
 | `smartrouter_cache_requests_total` | Counter | `spec`, `apiInterface`, `method`, `cache_tier` | Cache lookup attempts per tier (`primary` \| `secondary`). A tier that is unconfigured, disconnected, or bypassed emits nothing for that request. |
 | `smartrouter_cache_success_total` | Counter | `spec`, `apiInterface`, `method`, `cache_tier` | Cache hits per tier. |
 | `smartrouter_cache_failed_total` | Counter | `spec`, `apiInterface`, `method`, `cache_tier`, `outcome` | Non-hit lookups, split by the closed enum `outcome` = `miss` (clean not-found) \| `error` (transport/server error) \| `timeout` (per-lookup budget exceeded). |
-| `smartrouter_cache_latency_milliseconds` | Histogram | `spec`, `apiInterface`, `method`, `cache_tier` | Cache lookup latency, observed on **every attempted lookup** — hits and non-hits. |
+| `smartrouter_cache_latency_milliseconds` | Histogram | `spec`, `apiInterface`, `method`, `cache_tier` | Cache lookup latency, observed on **every attempted lookup** - hits and non-hits. |
 
 Per tier, `cache_requests_total` = `cache_success_total` +
-`sum without (outcome) (cache_failed_total)`. Note the `sum without` — recovering that
-identity takes an explicit aggregation across `outcome`.
+`sum without (outcome) (cache_failed_total)`. Note the `sum without`: the identity only
+holds after an explicit aggregation across `outcome`.
 
 The `cache_tier="secondary"` series exist only when a
 [secondary cache](../deployment/cache/secondary.md) is configured.
@@ -452,35 +686,36 @@ The `cache_tier="secondary"` series exist only when a
 !!! warning "Dashboard migration"
     These series previously had no `cache_tier` label, `_failed_total` had no `outcome`,
     and the latency histogram was observed on hits only. Aggregating queries
-    (`sum by (spec, method)`) keep working; **exact label matchers must add
-    `cache_tier="primary"`**. Latency-based alerts should expect non-hit observations,
-    which typically *lower* percentiles — misses return faster than hits — while timeouts
+    (`sum by (spec, method)`) keep working. **Exact label matchers must add
+    `cache_tier="primary"`**. Latency-based alerts should expect non-hit observations.
+    These usually *lower* percentiles, because misses return faster than hits. Timeouts
     now appear as a bounded tail instead of being invisible.
 
 #### RESP cache backend
 
-Present only when the router runs against a [RESP-compatible (Redis/Valkey) cache
-backend](../deployment/cache/redis.md). The shared `smartrouter_cache_*` series above keep
-firing unchanged regardless of backend; they can't distinguish a backend error or timeout
-from a clean miss — these can, and they are the alerting surface for cache degradation.
+These series exist only when the router runs against a [RESP-compatible (Redis/Valkey) cache
+backend](../deployment/cache/redis.md). Use them to alert on cache degradation. The shared
+`smartrouter_cache_*` series above keep firing unchanged on any backend, but they cannot
+tell a backend error or timeout from a clean miss. These series can.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_resp_cache_failed_total` | Counter | `op`, `kind` | Backend-level operation failures (never clean misses). `op` = `get` \| `set`; `kind` = `error` (unreachable / protocol error) \| `timeout` (budget exceeded — saturation reads differently from an outage). |
-| `smartrouter_resp_cache_connection_errors_total` | Counter | — | Failed background health probes (PING, every 10s). |
-| `smartrouter_resp_cache_connected` | Gauge | — | `1` while the last health probe succeeded, `0` after a failure. Reachability *transitions* are also logged; steady state stays quiet. |
-| `smartrouter_resp_cache_pool_total_conns` | Gauge | — | Connections held by the client pool(s) — write and read summed when the read/write split is configured. |
-| `smartrouter_resp_cache_pool_idle_conns` | Gauge | — | Idle pool connections. |
-| `smartrouter_resp_cache_pool_stale_conns` | Gauge | — | Stale connections removed from the pool. |
+| `smartrouter_resp_cache_failed_total` | Counter | `op`, `kind` | Backend-level operation failures (never clean misses). `op` = `get` \| `set`; `kind` = `error` (unreachable / protocol error) \| `timeout` (budget exceeded, so saturation looks different from an outage). |
+| `smartrouter_resp_cache_connection_errors_total` | Counter | - | Failed background health probes (PING, every 10s). |
+| `smartrouter_resp_cache_connected` | Gauge | - | `1` while the last health probe succeeded, `0` after a failure. Reachability *transitions* are also logged; nothing is logged in steady state. |
+| `smartrouter_resp_cache_pool_total_conns` | Gauge | - | Connections held by the client pool(s). With the read/write split configured, this is write and read summed. |
+| `smartrouter_resp_cache_pool_idle_conns` | Gauge | - | Idle pool connections. |
+| `smartrouter_resp_cache_pool_stale_conns` | Gauge | - | Stale connections removed from the pool. |
 
-A failing backend never fails relays: lookups degrade to misses within the caller's budget
-and requests proceed to the upstreams. Alert on `smartrouter_resp_cache_connected == 0` or
+A failing backend never fails relays. Lookups fall back to misses within the caller's
+budget, and requests go on to the upstreams. Alert on `smartrouter_resp_cache_connected == 0` or
 a `smartrouter_resp_cache_failed_total` rate, not on request errors.
 
 #### CSM state-store sizes (diagnostics)
 
-Expose otherwise black-box Consumer-Session-Manager state so integration tests can
-assert `/debug/reset-all` emptied each store. All drop to `0` after a reset.
+These gauges show Consumer-Session-Manager state that is otherwise hidden, so
+integration tests can check that `/debug/reset-all` emptied each store. All of them drop
+to `0` after a reset.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
@@ -491,23 +726,24 @@ assert `/debug/reset-all` emptied each store. All drop to `0` after a reset.
 
 #### Cross-pod sticky sessions
 
-With `--shared-state` and a cache backend, a `lava-stickiness` id resolves to one upstream
-across every replica through a shared claim. Each resolution is counted by how it went:
+With `--shared-state` and a cache backend, a `router-stickiness` id resolves to the same
+upstream on every replica, through a shared claim. Each resolution is counted by its
+outcome:
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_csm_sticky_claims_total` | Counter | `spec`, `apiInterface`, `outcome` | Claim resolutions. `outcome`: `local_hit` (answered from this replica's confirmed claim), `adopted` (routed by a live claim read from the shared registry rather than one held in memory — usually a peer's, see below), `claimed` (this replica made the claim), `lost_race` (a peer's claim naming a different upstream won), `error` (the claim could not be read or written, so the request failed), `no_candidate` (this replica had no upstream to offer), `invalidated` (a claim was dropped because its upstream could not serve here). |
+| `smartrouter_csm_sticky_claims_total` | Counter | `spec`, `apiInterface`, `outcome` | Claim resolutions. `outcome`: `local_hit` (answered from this replica's confirmed claim), `adopted` (routed by a live claim read from the shared registry rather than one held in memory; usually a peer's, see below), `claimed` (this replica made the claim), `lost_race` (a peer's claim naming a different upstream won), `error` (the claim could not be read or written, so the request failed), `no_candidate` (this replica had no upstream to offer), `invalidated` (a claim was dropped because its upstream could not serve here). |
 
-`adopted` is how a session that crossed replicas shows up. The `Lava-Provider-Address` reply
-header reads the same whether a replica used its own claim or a peer's. `adopted` is not proof on
-its own, though. A replica that drops its local copy of a claim (`invalidated`) leaves the shared
-claim in place, so its next request reads its own claim back and counts `adopted` too. So does a
-replica after `/debug/reset-all` clears its local table, if the shared claim outlived the reset. A
-rise in `adopted` on a replica whose `invalidated` count did not move, with no reset in between, is
-a peer's claim.
+A session that crossed replicas shows up as `adopted`. The `Router-Provider-Address` reply
+header looks the same whether a replica used its own claim or a peer's. But `adopted` alone
+does not prove a crossing. A replica that drops its local copy of a claim (`invalidated`)
+leaves the shared claim in place, so its next request reads its own claim back and also
+counts `adopted`. The same happens after `/debug/reset-all` clears a replica's local table, if
+the shared claim outlived the reset. A rise in `adopted` on a replica whose `invalidated`
+count did not change, with no reset in between, is a peer's claim.
 
-The same counts are readable without the metrics port at `GET /debug/sticky-claims` on the
-debug server (`--debug-address`), one row per endpoint:
+You can also read the same counts without the metrics port, at `GET /debug/sticky-claims` on
+the debug server (`--debug-address`). It returns one row per endpoint:
 
 ```json
 [{"ChainID": "ETH1", "ApiInterface": "jsonrpc", "PodID": "eth-router-7d9f8b6c5-x2kqp/3fa9c1d2",
@@ -517,8 +753,8 @@ debug server (`--debug-address`), one row per endpoint:
 ```
 
 `SharedSticky` is `false` on a router without `--shared-state` and a cache backend, where every
-count stays `0`, so it tells "off" from "never fired". The counts are cumulative since the
-router process started; read them before and after the requests you send.
+count stays `0`. This lets you tell "off" from "never fired". The counts are cumulative
+since the router process started, so read them before and after the requests you send.
 
 `PodID` names the process that answered: the pod name, a slash, and a suffix that changes when the
 process restarts. The debug port is reached through a Service that balances across the router's
@@ -530,10 +766,10 @@ counts began again from `0`.
 
 ## Shared metrics
 
-### Classified errors — `smartrouter_errors_*`
+### Classified errors - `smartrouter_errors_*`
 
-Defined in [`error_metrics.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/error_metrics.go).
-The `error_name` and `error_category` labels come from the classifier registry — see
+These metrics are defined in [`error_metrics.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/error_metrics.go).
+The `error_name` and `error_category` labels come from the classifier registry. See
 [Error codes](error-codes.md) for the full set of names and their retryability.
 
 | Metric | Type | Labels | Description |
