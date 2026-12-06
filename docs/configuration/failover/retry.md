@@ -36,7 +36,7 @@ The router decides archive routing once, before the first attempt, from the bloc
 | Per-attempt window | `--min-relay-timeout` floor, or `router-relay-timeout` header | When the window passes, the next node is tried in parallel, and the attempt in flight keeps running. See [Timeout](timeout.md). |
 
 The cap you control is `--set-relay-retry-limit`. The error-retry path stops when errors exceed
-that limit: with limit L, error L+1 ends the request (at most four error-driven attempts with the default 3, subject to the pool and overall budget). The hardcoded `10` is only the ceiling that the
+that limit: with limit L, the (L+1)th error stops error retries. With the default 3, that is the first attempt plus up to three retries, subject to the pool and overall budget. Hedges can still add attempts. The hardcoded `10` is only the ceiling that the
 ticker/hedge path can reach. Most relays stop much sooner.
 
 ## Turning retries down or off

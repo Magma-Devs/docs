@@ -26,7 +26,7 @@ http://<host>:<port><chain-specific-path>
 
 The router has no default listener port. These rows describe separate configs: Ethereum uses `smartrouter_eth.yml`; Cosmos Hub uses `smartrouter_cosmos.yml`. Do not run both on the same host ports. The multichain example uses a different mapping (see [Docker Compose](../deployment/docker-compose.md)).
 
-| Chain × interface | Default port |
+| Chain × interface | Example port |
 |---|---|
 | Ethereum (JSON-RPC) | `3360` |
 | Cosmos Hub REST | `3360` |
@@ -96,4 +96,4 @@ limiting** are not built into the router. Put a reverse proxy in front for those
 
 ## Forwarded client IP
 
-HTTP listeners accept `X-Forwarded-For` as the client IP without validating it. It is used for upstream IP forwarding when enabled, some logs, and subscription keys; it does not provide client rate limiting or an audit log. Configure your proxy to replace untrusted forwarded headers. The opt-in WebSocket per-IP connection cap trusts forwarded IPs only through `--websocket-trusted-proxies`.
+HTTP listeners accept `X-Forwarded-For` as the client IP without validating it. It is used for upstream IP forwarding when `ip-forwarding` is on, and in some log lines; it does not provide client rate limiting or an audit log. Configure your proxy to replace untrusted forwarded headers. The opt-in WebSocket per-IP connection cap trusts forwarded IPs only through `--websocket-trusted-proxies`.

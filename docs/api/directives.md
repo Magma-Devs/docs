@@ -15,7 +15,7 @@ The `router-*` and `Router-*` header names on this page are available from v1.7.
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | [Prefer](#pin-to-a-specific-node) one named upstream. The cache is still checked first. |
+| `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream. The cache is still checked first. |
 | `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. |
 | `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). |
 | `router-extension` | [Force an extension](#override-the-extension) such as `archive`. |
@@ -32,7 +32,7 @@ Each header has its own section below. The router sends metadata back in [respon
 router-select-provider: <upstream-name>
 ```
 
-This header sets a **preference** for one named upstream at node selection. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, [failover](../configuration/failover/index.md) policies still apply to the rest of the pool.
+This header **pins** the request to one named upstream. It skips the QoS optimizer. When the request reaches selection, the named upstream serves it. If that upstream fails, the request fails with it: no retry or hedge goes to another node. Add `router-select-provider-allow-retry: true` to let [failover](../configuration/failover/index.md) policies apply to the rest of the pool after the named upstream fails.
 
 The name must be a `direct-rpc` (primary) node. A [backup](../configuration/failover/backup.md#pinning) cannot be pinned: naming one fails the request with `Selected provider not available`. The same error ends the request, and no other node is tried, when the pinned node is blocked or unknown.
 
@@ -168,7 +168,7 @@ router-providers-block: my-eth-upstream-3,my-eth-upstream-4
 
 | Header | Effect |
 |---|---|
-| `router-select-provider` | Prefer one named node for this request (the [pin](#pin-to-a-specific-node) header). A cache hit still answers before selection runs. |
+| `router-select-provider` | Pin this request to one named node (see [Pin to a specific node](#pin-to-a-specific-node)). A cache hit still answers before selection runs. |
 | `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. |
 
 You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. The router never falls back to a node you excluded.

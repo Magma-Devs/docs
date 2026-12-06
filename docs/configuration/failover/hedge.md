@@ -34,7 +34,7 @@ Both share the attempt counter and the 10-attempt ceiling. Error retries also st
 | All nodes slow | no; the fastest is still slow |
 | One unresponsive node | yes, but [retry](retry.md) also does this once the node errors |
 | Tail latency on indexer-style heavy reads | yes; p99 improves significantly |
-| Write traffic (`sendRawTransaction`) | covered by **stateful fan-out** instead. Methods marked stateful in the spec are broadcast to eligible nodes in the selected tier, unless the `cost` strategy suppresses broadcast; backup broadcast is opt-in |
+| Write traffic (`sendRawTransaction`) | covered by **stateful fan-out** instead. Methods marked stateful in the spec are sent once, in parallel, to up to 10 eligible primaries. Under the `cost` strategy, or with a node pin, a write goes to one node. Backups get every write with `--stateful-to-backup`, and otherwise only when every primary for the route is out of rotation |
 | JSON-RPC batch requests | no; batches are not hedged by default, because a batch can carry a write. See [Batch requests](retry.md#batch-requests) |
 
 ## When to be cautious

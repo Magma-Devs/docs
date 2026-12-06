@@ -22,7 +22,7 @@ The breaker is **per-relay**, not per-node. It does not take a node out of rotat
 
 The breaker usually trips in one of three cases:
 
-1. **All nodes excluded by integrity.** Every node is too far behind the chain head, so the lag filter empties the pool. After 2 attempts to refill it, the breaker trips.
+1. **All nodes excluded by integrity.** Every node is too far behind the chain head, so the lag filter empties the pool. A request that is not cross-validated is then sent once to those stale nodes, and the breaker trips only if they cannot be selected either. A cross-validated request has no such fallback: after 2 attempts to refill the pool, the breaker trips.
 2. **All nodes errored.** Every retry attempt has returned a retryable error, and the pool is exhausted.
 3. **Misconfiguration.** Endpoint definitions do not match the request, so no node is eligible at all. The breaker error shows this quickly, instead of a timeout that hides the misconfiguration.
 
@@ -42,12 +42,11 @@ The breaker is currently configured when the state machine is built, not through
 
 ## Observability
 
-The breaker has no dedicated counter. Use logs, traces, and the error and CSM series to observe it:
+The breaker has no dedicated counter. Use logs and the error and CSM series to observe it:
 
 | Signal | Meaning |
 |---|---|
 | Logs | `Circuit breaker: all providers exhausted`; `relay_end` has `stop_reason=AllProvidersExhausted` |
-| Tracing | a trip is a span event with the consecutive-error count |
 | `smartrouter_total_errored` | a tripped relay counts as an errored relay |
 | `smartrouter_csm_blocked_providers` | diagnostic blocked-node count; not a dedicated breaker signal or a complete account of request-specific exclusions |
 

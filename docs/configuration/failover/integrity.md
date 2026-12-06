@@ -9,7 +9,7 @@ Integrity is a pre-request check that skips nodes too far behind the chain head.
 
 ## How it works
 
-For latest-block requests, Smart Router compares each candidate node's observed block height with the freshest height seen across the pool. Nodes behind by more than `EndpointLagThreshold` are skipped for that request. Concrete blocks and finalized, safe, earliest and pending tags bypass this gate.
+For latest-block requests, Smart Router compares each candidate node's observed block height with the freshest height seen across the pool. Nodes behind by more than `EndpointLagThreshold` are skipped for that request. If every node is behind, a request that is not cross-validated is sent once to the stale nodes instead of failing, and the log says `serving from stale fallback`. A pinned request fails instead. Concrete blocks and finalized, safe, earliest and pending tags bypass this gate.
 
 The threshold is `max(allowed_block_lag_for_qos_sync × gap factor, 10)` blocks. The gap factor defaults to 2. There is no wait-for-catchup mode.
 
@@ -40,6 +40,6 @@ The pre-request lag filter has no dedicated counter. Use the consistency series 
 | `smartrouter_consistency_total` | requests enforcing consistency (seen-block) |
 | `smartrouter_consistency_success_total` / `smartrouter_consistency_failed_total` | consistency-enforced requests that succeeded / failed |
 | `rpc_endpoint_latest_block` | per-endpoint head; compare endpoints to see which are lagging |
-| Tracing | lag check emits span events with `lag_blocks` and decision (`skipped` / `kept`) |
+| Tracing | the `smartrouter.filterEndpointsByConsistency` span carries `consistency.total`, `consistency.passed` and `consistency.rejected`; `relay_end` lists each skipped node with its `lag` and `threshold` |
 
 See the [Metrics reference](../../reference/metrics.md#consistency) for labels and types.
