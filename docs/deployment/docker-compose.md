@@ -54,8 +54,9 @@ The following table is the **multichain** mapping, not the single-chain layout.
 | `7779` | - | - | router Prometheus metrics |
 
 Single-chain examples (e.g. `smartrouter_solana.yml`) start on `3360`. The single Cosmos config serves REST on `3360`, gRPC on `3361`, and Tendermint RPC on `3362`.
-The `multichain` example is the only config that uses the whole `3360`–`3367` range at
-once, with one listener per chain/interface as in the table above.
+The `multichain` example uses the whole `3360`–`3367` range at once, with one listener per
+chain/interface as in the table above. `smartrouter_multichain_cross_validation.yml` binds the
+same range.
 
 ## Environment variables
 

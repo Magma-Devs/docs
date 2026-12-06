@@ -116,7 +116,7 @@ Flags for `smartrouter cache <host:port>`:
 | `--metrics_address` | `disabled` | Prometheus metrics address (e.g. `0.0.0.0:5555`). |
 | `--max-items` | `2147483648` | Maximum number of entries to keep. |
 | `--expiration` | `1h` | TTL for finalised entries. |
-| `--expiration-non-finalized` | `500ms` | Minimum TTL for non-finalised entries. Before the multiplier, TTL is max(block time / 8, this floor), for both sidecar and RESP backends. |
+| `--expiration-non-finalized` | `500ms` | Floor for a non-finalised entry's TTL. The TTL is max(block time / 8, this value × `--expiration-non-finalized-multiplier`). The RESP backend takes the same floor from `expiration.non-finalized` in its `resp-cache:` block. |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalised TTL (`1.2` = 20% longer). |
 | `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalised TTL. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |

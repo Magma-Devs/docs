@@ -19,6 +19,8 @@ The default Cosmos setup runs three listeners, one per API interface:
 | `3361` | gRPC | gRPC services from the Cosmos SDK proto trees |
 | `3362` | Tendermint RPC | URI (`/status?...`) or JSON-RPC over POST |
 
+In `smartrouter_multichain.yml`, Cosmos instead uses REST `3364`, Tendermint RPC `3365`, and gRPC `3366`.
+
 | | |
 |---|---|
 | `chain-id` | `COSMOSHUB` |
@@ -32,8 +34,6 @@ The default Cosmos setup runs three listeners, one per API interface:
 | CosmWasm | `/cosmwasm/wasm/v1/contract/...`, smart-contract queries |
 | IBC | `/ibc/apps/transfer/`, `/ibc/core/channel/`, `/ibc/core/client/`, `/ibc/core/connection/` |
 | Tendermint RPC | `status`, `block`, `tx`, `abci_query`, `validators`, `broadcast_tx_*`, etc. |
-
-In `smartrouter_multichain.yml`, Cosmos instead uses REST `3364`, Tendermint RPC `3365`, and gRPC `3366`.
 
 ## Connect a client
 

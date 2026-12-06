@@ -124,7 +124,7 @@ direct-rpc:
 
 | Field | Description |
 | --- | --- |
-| `url` | Connection URL. Schemes: `http(s)://`, `ws(s)://`, `grpc(s)://`. A `jsonrpc` backend on an ETH1-derived spec needs a paired `wss://` url. A `graphql` backend's url is the full GraphQL endpoint, path included (e.g. `https://graphql.mainnet.sui.io/graphql`): the router POSTs to it as-is. |
+| `url` | Connection URL. Schemes: `http(s)://`, `ws(s)://`, `grpc(s)://`. On a chain with subscriptions, such as ETH1 `jsonrpc`, pair each `http(s)://` url with a `ws(s)://` one: an upstream without one serves everything else over http and publishes [`missing-url`](../reference/metrics.md#the-websocket-as-its-own-part). A `graphql` backend's url is the full GraphQL endpoint, path included (e.g. `https://graphql.mainnet.sui.io/graphql`): the router POSTs to it as-is. |
 | `timeout` | Extra time added to the attempt budget, e.g. `10s`. Defaults to `0`; not a separate per-URL deadline. |
 | `addons` | Add-ons and extensions this URL serves, e.g. `["archive", "debug"]`. A request for an add-on goes only to URLs that list it. The URL still takes ordinary requests unless `standalone-addons` is set. |
 | `standalone-addons` | `true` makes this URL serve only the add-ons in `addons`, and no ordinary traffic. Default `false`. See [A URL that serves only its add-ons](#standalone-addons-a-url-that-serves-only-its-add-ons). |

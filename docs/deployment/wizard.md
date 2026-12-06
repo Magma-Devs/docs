@@ -92,7 +92,7 @@ local directory or a GitHub/GitLab URL, the same as the [`--use-static-spec` fla
 
 ## Secrets
 
-The wizard writes credentials to `config/local/.env` (0600) and `${VAR}` placeholders to `<name>.template.yml`. It immediately renders the real values into the router-readable `<name>.yml`. That rendered YAML contains plaintext secrets. Generated configs live under gitignored `config/local/`; protect the rendered files and never commit them. Treat upstream URLs containing API keys as bearer credentials.
+The wizard saves to `config/local/` unless you pick another directory at the Save step, and adds that directory to `.gitignore`. It writes credentials to `.env` there (mode 0600; an `.env` that already exists is kept as it is) and `${VAR}` placeholders to `<name>.template.yml`. It immediately renders the real values into the router-readable `<name>.yml`. That rendered YAML contains plaintext secrets; protect the rendered files and never commit them. Treat upstream URLs containing API keys as bearer credentials.
 
 ## Chain icons
 

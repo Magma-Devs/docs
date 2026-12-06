@@ -16,7 +16,7 @@ These docs are for the open-source core (PolyForm Noncommercial license); manage
 ## Getting started
 
 - [Quick start](https://docs.magmadevs.com/): Get Smart Router running in three commands - clone the repo, start it with Docker Compose, and send your first JSON-RPC relay.
-- [Why Smart Router?](https://docs.magmadevs.com/why/): Cost reduction via caching, reliability via failover, full request visibility, target use cases and workloads it serves.
+- [Why Smart Router?](https://docs.magmadevs.com/why/): Failover, cross-validation, caching, transaction broadcasting, multi-chain support and observability, without building your own RPC proxy.
 
 ## Run Smart Router
 

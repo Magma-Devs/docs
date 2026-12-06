@@ -285,7 +285,7 @@ Flags for `smartrouter cache <host:port>`:
 | `--metrics_address` | `disabled` | Prometheus metrics address for the cache (e.g. `0.0.0.0:5555`). |
 | `--max-items` | `2147483648` | Max number of entries to keep in the cache. |
 | `--expiration` | `1h` | TTL for finalized entries. |
-| `--expiration-non-finalized` | `500ms` | Minimum non-finalized TTL; before the multiplier, TTL is max(block time / 8, this floor). |
+| `--expiration-non-finalized` | `500ms` | Floor for a non-finalized entry's TTL. The TTL is max(block time / 8, this value × `--expiration-non-finalized-multiplier`). |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalized TTL (`1.2` = 20% longer). |
 | `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalized TTL. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |
