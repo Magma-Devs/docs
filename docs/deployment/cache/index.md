@@ -87,11 +87,15 @@ with different ids shares one entry. The cache stores:
   transaction simulation (Cosmos `/cosmos/tx/v1beta1/simulate`), a trace or a log query.
   They follow the same block rules as any other read. One at `latest` is kept under the
   chain tip for the short non-finalised TTL, so only the same request, sent before the
-  tip moves, gets the stored answer. A spec that marks such a method
+  tip moves, gets the stored answer. A log query that ends at `latest` is kept only when
+  its first log is in the newest block: an answer that starts at an older block, or no
+  logs at all, is not kept. A spec that marks such a method
   `deterministic: false` does not keep it out of the cache: that flag only tells
   [cross-validation](../../configuration/failover/cross-validation.md#observability)
-  not to count a different answer as a content outlier. To get a fresh answer every time,
-  send [`lava-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh).
+  not to count a different answer as a content outlier. A few answers that come from a
+  node's own server or state, such as Sui's transaction simulation, are never cached (see
+  the list below). To get a fresh answer every time,
+  send [`router-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh).
 - **Block hash → height mappings.** Small, long-lived lookups that the router reuses to
   resolve block references.
 - **Finalised node errors.** A deterministic error on a finalised block can also be cached
