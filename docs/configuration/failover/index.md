@@ -1,44 +1,49 @@
 ---
 title: "Failover & retry"
-description: "The configurable failover pipeline — retry, hedge, timeout, integrity checks, and circuit breaking."
+description: "The configurable failover pipeline: retry, hedge, timeout, integrity checks and circuit breaking."
 ---
 
 # Failover & retry
 
-The umbrella for everything Smart Router does when a relay misbehaves: an RPC node is slow, returns an error, or falls behind chain head. Each policy is independent; they compose during a single relay's lifetime.
+This section covers what Smart Router does when a relay goes wrong: an RPC node is slow, returns an error, or falls behind the chain head. Use it to find the policy that handles your case.
+
+Each policy is independent, and several can act during the life of a single relay.
 
 ## Policies
 
 | Policy | Trigger | What it does |
 |---|---|---|
-| [**Retry**](retry.md) | upstream returns a retryable error | rotates to a different node; tolerates `--set-relay-retry-limit` errors (default 2) |
-| [**Hedge**](hedge.md) | request hasn't returned within a tick | fires a parallel attempt to another node; first response wins |
-| [**Timeout**](timeout.md) | per-attempt or overall budget exceeded | aborts; lets retry rotate |
-| [**Integrity**](integrity.md) | out-of-sync node | pre-request lag check skips lagging nodes before they're picked |
-| [**Circuit breaker**](circuit-breaker.md) | the node pool is exhausted | trips the relay early instead of retrying forever |
+| [**Primary and backup**](backup.md) | no primary can take the request | sends the attempt to a `backup-direct-rpc` node; the next request starts with the primaries again |
+| [**Retry**](retry.md) | the upstream returns a retryable error | moves to a different node; tolerates `--set-relay-retry-limit` errors (default 3) |
+| [**Hedge**](hedge.md) | the request has not returned within a tick | sends a parallel attempt to another node; the first response wins |
+| [**Timeout**](timeout.md) | per-attempt window passes, or overall budget runs out | window: sends a hedge while the first attempt keeps running; budget: ends the relay |
+| [**Integrity**](integrity.md) | a node is out of sync | a pre-request lag check skips lagging nodes before they are picked |
+| [**Circuit breaker**](circuit-breaker.md) | the node pool is exhausted | stops the relay early instead of retrying forever |
 
-For catching *wrong* data by comparing answers across nodes, see [Cross-validation](cross-validation.md) — a related correctness control that lives alongside failover.
+To catch *wrong* data by comparing answers across nodes, see [Cross-validation](cross-validation.md). It is a related correctness control that works alongside failover.
 
 ## How they compose
 
-![Failover pipeline — request flows through integrity, selection, attempt, and branches to success, retry, hedge, or circuit-breaker trip](../../assets/diagrams/failsafe-flow.svg)
+![Failover pipeline: an integrity check skips a node that is behind the chain head, selection picks Node A, Node A returns a retryable error, the router retries on Node B, and the answer goes back to your app](../../assets/diagrams/failsafe-flow.svg)
 
-The overall timeout (`--default-processing-timeout`) wraps the whole pipeline; if it fires, whatever's most useful is returned. Per-attempt timeouts (`--min-relay-timeout` floor or `lava-relay-timeout` header) bound each individual try.
+The overall timeout (`--default-processing-timeout`) covers the whole pipeline. If it fires, the router returns the most useful result it has. The per-attempt window (`--min-relay-timeout` floor or `router-relay-timeout` header) sets when the next node is tried. It does not cancel the attempt that is already in flight.
 
-The orchestrator is the relay state machine in [`protocol/relaycore/unified_relay_state_machine.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/relaycore/unified_relay_state_machine.go). The retryable-vs-terminal classifier is in [`protocol/common/error_registry.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_registry.go) — see [Error codes](../../reference/error-codes.md).
+**JSON-RPC batch requests are not retried or failed over by default.** See [Batch requests](retry.md#batch-requests).
+
+The code that runs these policies is the relay state machine in [`protocol/relaycore/unified_relay_state_machine.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/relaycore/unified_relay_state_machine.go). The classifier that maps a node's reply to an error code is in [`protocol/common/error_classifier.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_classifier.go), and each code's retryable flag is in [`protocol/common/error_codes.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go). See [Error codes](../../reference/error-codes.md).
 
 ## What's tunable
 
-Smart Router's failover policies fall into three groups:
+Smart Router's failover settings fall into three groups:
 
 | Group | Examples | Where tuned |
 |---|---|---|
 | CLI flags | `--set-relay-retry-limit`, `--default-processing-timeout`, `--min-relay-timeout` | startup args |
-| Per-request headers | `lava-relay-timeout`, `lava-select-provider` | HTTP headers, or gRPC call metadata — see [Request headers](../../api/directives.md) |
-| Chain-derived defaults | integrity lag threshold, hedge tick | computed from the chain spec; not currently exposed as YAML |
+| Per-request headers | `router-relay-timeout`, `router-select-provider` | HTTP headers or gRPC call metadata. See [Request headers](../../api/directives.md) |
+| Chain-derived defaults | integrity lag threshold | chain spec plus `--consistency-block-gap-factor`; hedge timing uses the tunable per-attempt window |
 
-Where a knob isn't tunable, that's called out on the policy's page.
+If a setting cannot be tuned, the policy's page says so.
 
 ## Observability
 
-Every policy emits Prometheus metrics on the `--metrics-listen-address` endpoint (default `:7779`). Each policy page below names the metric series it emits; the full catalogue is in the [Metrics reference](../../reference/metrics.md). OpenTelemetry traces cover the full relay lifecycle — set `OTEL_EXPORTER_OTLP_ENDPOINT` to point at your collector.
+Retry, hedge and cross-validation have dedicated metric series; backup routing has state gauges. Timeout, integrity and circuit breaking use shared metrics and logs. Enable the Prometheus endpoint with `--metrics-listen-address :7779`; the CLI default is `disabled`. The bundled example configs set `metrics-listen-address` to `0.0.0.0:7779`, and Compose publishes that port. Each policy page describes its signals. The full list is in the [Metrics reference](../../reference/metrics.md). OpenTelemetry traces cover the full relay lifecycle. To send them to your collector, set `OTEL_EXPORTER_OTLP_ENDPOINT`.
