@@ -172,9 +172,8 @@ then also share three things through the cache:
 - **sticky sessions**: a `router-stickiness` id resolves to the same upstream on every
   replica. Without the flag, stickiness stays local to each pod.
 
-The seen-block state and sticky sessions work through either backend. The chain-tracker
-gate is a sidecar RPC, so it needs `cache-be:`. A router on the
-[RESP backend](redis.md#caveats) polls locally and logs a warning.
+The seen-block state, the chain-tracker gate and sticky sessions work through either
+backend.
 
 When you upgrade, upgrade the sidecar before the routers. A router newer than its sidecar
 gets an error on any call that the sidecar does not have yet. The chain-tracker gate then

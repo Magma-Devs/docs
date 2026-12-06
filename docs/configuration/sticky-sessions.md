@@ -95,11 +95,11 @@ If any of these is missing, each replica, or each older replica, keeps its own p
 
 ### Upgrading from a release older than v1.5.2
 
-Upgrade the [cache sidecar](../deployment/cache/index.md) **before** the routers. A router on v1.5.2 or later stores session choices through calls that an older sidecar does not have. The router does not fall back to its own table when those calls fail. Every request with `lava-stickiness` fails on that router until the sidecar is upgraded. Requests without the header are served as usual.
+Upgrade the [cache sidecar](../deployment/cache/index.md) **before** the routers. A router on v1.5.2 or later with `--shared-state` stores session choices through calls that an older sidecar does not have. The router does not fall back to its own table when those calls fail. Every request with `router-stickiness` fails on that router until the sidecar is upgraded, and `smartrouter_csm_sticky_claims_total{outcome="error"}` rises. Requests without the header are served as usual.
 
 The [Redis / Valkey backend](../deployment/cache/redis.md) has no sidecar, so only the routers need upgrading.
 
-While the routers roll, a replica still on an older release keeps its own table. The same id can reach one node through it and another node through the upgraded replicas. Sessions are shared across the fleet again once the last replica is upgraded.
+While the routers roll, a replica still on the older release does not read `router-stickiness` (releases before v1.7.0 read the session id under an older header name), so it picks a node for each request as if the header were absent. The same id can reach one node through such a replica and another node through the upgraded replicas. Sessions are shared across the fleet again once the last replica is upgraded.
 
 ## What happens when the session cannot be honoured
 
