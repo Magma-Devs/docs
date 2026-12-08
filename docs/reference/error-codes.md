@@ -91,11 +91,23 @@ detected before either tier and always take precedence. Anything unmatched becom
 ### REST status codes
 
 A REST node has no error object, so the router reads the HTTP status instead: **every
-status outside 2xx is a node error**. The body still reaches the caller unchanged. The
-REST rules run specific-to-general. A body that names what went wrong is matched first,
-whatever the status; the status alone is the fallback. *Counts against the node* means
+status outside 2xx is a node error**. The body still reaches the caller unchanged, and it
+carries `router-identified-node-error` only when it is a JSON object or array, never on a
+401, 402 or 403. The REST rules run specific-to-general. A body that names what went
+wrong is matched first, whatever the status, except that a read's 401, 402 or 403 is
+decided by its status alone; the status is the fallback. *Counts against the node* means
 the reply is evidence that the node is broken: it is marked unhealthy and advances the
 node's consecutive-failure count (see [`--bench-after`](cli.md)).
+
+The table is how the reply to a read is read. A write is never sent again, so the
+retry column does not apply to it; what a write's reply means for the transaction is in
+[What the caller gets on REST](../configuration/failover/backup.md#on-rest). Where a
+write's code differs from a read's, the row says so.
+
+These are the rules of routers built after v1.8.0. Up to v1.8.0, a REST 409 is
+`CHAIN_TX_ALREADY_KNOWN` and not retried, a 407, 426 or 451 is `NODE_ACCESS_DENIED`, a body
+phrase can decide a 401, 402 or 403, a 404 on a path the spec does not list is retried,
+any other 4xx is `UNKNOWN_ERROR`, and a read follows any redirect.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
@@ -107,7 +119,8 @@ node's consecutive-failure count (see [`--bench-after`](cli.md)).
 | 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
 | 500 with `decoding bech32 failed` (Cosmos, malformed address) | `USER_INVALID_PARAMS` (4003) | No | No |
 | **404** | `NODE_DATA_NOT_HELD` (2017) | **Yes** | No |
-| **401, 402, 403, 407, 426, 451** | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
+| **401, 402, 403**, whatever the body | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
+| 407, 426, 451 | `NODE_UNRECOGNIZED_ERROR` (2020); on a write, `NODE_ACCESS_DENIED` (2018) | Yes | No |
 | 405 | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
 | 501 | `NODE_UNIMPLEMENTED` (2008) | Yes | No |
 | 410 | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
@@ -117,11 +130,14 @@ node's consecutive-failure count (see [`--bench-after`](cli.md)).
 | 502 | `NODE_BAD_GATEWAY` (2015) | Yes | Yes |
 | 504, 522, 524 | `NODE_GATEWAY_TIMEOUT` (2014) | Yes | Yes |
 | 520, 521, 523, 525, 526, 527, 530 | `NODE_SERVER_ERROR` (2004) | Yes | Yes |
-| 409 | `CHAIN_TX_ALREADY_KNOWN` (3007) | No | No |
+| 409 | `NODE_UNRECOGNIZED_ERROR` (2020); on a write, `CHAIN_TX_ALREADY_KNOWN` (3007) | Yes | No |
 | 400, 406, 411, 412, 414, 415, 416, 417, 428, 431 | `USER_INVALID_REQUEST` (4002) | No | No |
 | 422 | `USER_INVALID_PARAMS` (4003) | No | No |
 | 413 | `USER_REQUEST_TOO_LARGE` (4006) | No | No |
-| Any other status, including 3xx | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
+| Any other 5xx (505-511, 528, 529, 531-599) | `NODE_UNLISTED_SERVER_ERROR` (2022) | Yes | Yes |
+| Any other 4xx (418, 421, ...), or a reply no rule above reads | `NODE_UNRECOGNIZED_ERROR` (2020); on a write, `UNKNOWN_ERROR` (0) | Yes | No |
+| 3xx | A read follows a redirect within the node url's own site (see [Redirects](#redirects)). One it does not follow ends the attempt with no answer: `NODE_URL_REFUSED` (2021) | Yes | Yes, once another node answered the same request |
+| 2xx whose body is not valid JSON, on a chain that declares `plain_text` (see [A 2xx that is not JSON](#a-2xx-that-is-not-json)) | `NODE_BAD_GATEWAY` (2015) | Yes | Yes, once another node answered the same request |
 
 **A REST 404 is retried.** A plain 404 means "not here": the node does not hold the
 data, has not seen it yet, or a gateway in front of it does not route the path. Another
@@ -133,22 +149,61 @@ missing endpoint, route or path is a route refusal instead, `NODE_ENDPOINT_NOT_F
 Since v1.6.0 that is also retried on another node, under the
 [node-refusal rule](#retry-cu-and-caching). Before v1.6.0 it was terminal.
 
-**A REST 401, 402, 403, 407, 426 or 451 is retried.** These are the endpoint refusing
-the router itself: its credentials, its plan or quota, a WAF or IP rule, a proxy that
-wants credentials, a protocol it will not speak, or a region it will not serve. Each
-provider has its own credentials and rules, so another provider can serve the same
-request. The router tries one and does not blame the refusing node. On JSON-RPC and
-gRPC a 401 named in the error message stays `NODE_UNAUTHORIZED`, which since v1.6.0 is
-retried the same way.
+**On a path the chain's spec does not list, a 404, 405 or 501 ends a read at the first
+node.** Every node is expected to give that answer for a path the chain does not define,
+so asking another one costs a call and changes nothing. Any other reply to such a read
+asks another node, a 401, 402 or 403 included. A broadcast the spec does not list still
+goes to several nodes at once, and one node's 404 does not stop it.
+
+**A REST 401, 402 or 403 is retried.** These are the endpoint refusing the router
+itself: its credentials, its plan or quota, a WAF or IP rule. On a read the status
+decides, whatever the body says, because a refusal page can carry any text, a route
+phrase included. Each provider has its own credentials and rules, so another provider
+can serve the same request. The router tries one and does not blame the refusing node.
+A 407, 426 or 451 (a proxy that wants credentials, a protocol the node will not speak, a
+region it will not serve) is retried the same way on a read, as
+`NODE_UNRECOGNIZED_ERROR`: it says this node cannot serve the request, not that it
+refuses the router's key. On JSON-RPC and gRPC a 401 named in the error message stays
+`NODE_UNAUTHORIZED`, which since v1.6.0 is retried the same way.
+
+**A bare 409, any other 4xx, and a reply no rule reads are retried without blame** on a
+read, as `NODE_UNRECOGNIZED_ERROR`. The router cannot tell whether the request or this
+node is at fault, so it asks another node and does not count the reply against this
+one.
 
 A 500 is read as the caller's answer only when its body is one of the forms listed
 above. Any other 500 stays `NODE_INTERNAL_ERROR` and counts against the node, so a
 broken node that answers 500 with an empty or HTML body is still taken out of rotation.
 
-These retries are for reads. A write goes to several nodes at once and is not sent
-again, unless every node it went to was rate limited (a 429 or a rate-limit error). A
-rate-limited node turns a write away before running it, so sending it again cannot run
-it twice. The first node that accepts it answers the caller, whatever the others replied.
+These retries are for reads. A write goes to several nodes at once and is never sent
+again, even when every node it went to was rate limited: a gateway can throttle after it
+has passed the write on, so a 429 does not prove the write did not run. A node that
+accepts it answers the caller, whatever the others replied.
+
+#### Redirects
+
+A REST read follows a redirect only to the node url's own host or a subdomain of it,
+http to https but never back, up to ten hops. Each hop carries the url's auth headers
+and its `auth-query`. A read sent with a method other than `GET` or `HEAD`, such as
+Tron's `POST` reads, follows a 307 or 308 only, which send it again with its method and
+body. A redirect anywhere else is not followed, so the url's credentials never leave its
+site: the attempt ends with no answer (`NODE_URL_REFUSED`), and when no node answers, the
+caller gets the router's `502`. A url's checks (at startup, on re-verification and in
+`smartrouter health`) and its block polls follow the same rule, so a url that redirects
+off its site fails its checks too.
+
+#### A 2xx that is not JSON
+
+Any 2xx body is the node's answer, unless the chain's spec opts in by declaring
+`plain_text` in its `errors` section. On such a chain, a read's 2xx whose body is not
+valid JSON (an HTML page, plain text, an empty body) is not the node's answer:
+`NODE_BAD_GATEWAY`, and another node is asked. The methods the list names keep any body
+as their answer. A 204, a 205 and a reply to a `HEAD` are never read this way, because
+they have no body by design. A chain whose spec declares nothing keeps every 2xx body as
+its answer.
+
+A redirect not followed and a 2xx that is not JSON count against the node's
+consecutive-failure count only once another node answered the same request.
 
 ### Retry, CU, and caching
 
@@ -260,8 +315,11 @@ matcher looks for.
 | 2015 | `NODE_BAD_GATEWAY` | Bad gateway from node | Yes | HTTP 502 |
 | 2016 | `NODE_UNAUTHORIZED` | Upstream rejected the router's credentials on JSON-RPC or gRPC; another node's credentials may work | Yes | HTTP 401 on JSON-RPC and gRPC. A REST HTTP 401 is 2018 |
 | 2017 | `NODE_DATA_NOT_HELD` | Node does not hold the requested data: pruned, not seen yet, or never existed | Yes | REST HTTP 404; gRPC 5 (`NOT_FOUND`), gRPC 11 (`OUT_OF_RANGE`) |
-| 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule, proxy auth, protocol, region; another node may serve it | Yes | REST HTTP 401, 402, 403, 407, 426, 451 |
+| 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule; another node may serve it | Yes | REST HTTP 401, 402, 403 (and 407, 426, 451 on a write) |
 | 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped, and by CometBFT's `broadcast_tx_commit` for a transaction that passed `CheckTx` but was not committed within the node's timeout. The transaction may still land; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`); Tendermint RPC -32603 `timed out waiting for tx to be included in a block` |
+| 2020 | `NODE_UNRECOGNIZED_ERROR` | Node answered with an error the router has no rule for: on GraphQL, an error with no code or an unknown code inside a 200, or a 4xx no rule names; on a REST read, a bare 409, a 407, 426 or 451, any other 4xx and any reply no rule reads; a Tron servlet error no Tron rule names. Another node may serve it, and the node that answered is not blamed | Yes | GraphQL and REST statuses no rule names |
+| 2021 | `NODE_URL_REFUSED` | The node url does not serve the interface as configured: an HTTP 404 or 405, or a redirect, on GraphQL's one url; a REST redirect the router does not follow | Yes | HTTP 3xx; GraphQL HTTP 404, 405 |
+| 2022 | `NODE_UNLISTED_SERVER_ERROR` | HTTP 5xx that no status rule names (REST) | Yes | REST HTTP 505-511, 528, 529, 531-599 |
 | 2101 | `NODE_BITCOIN_WARMUP` | Node still warming up (Bitcoin -28) | Yes | - |
 | 2102 | `NODE_BITCOIN_INITIAL_DOWNLOAD` | Node in initial block download (Bitcoin -10) | Yes | - |
 | 2103 | `NODE_BITCOIN_NOT_CONNECTED` | Node has no peers (Bitcoin -9) | Yes | - |
@@ -270,6 +328,7 @@ matcher looks for.
 Codes 2001, 2002, 2008, 2009, 2010, 2016 and 2018 are **node refusals**, and 2012,
 2013 and 2017 are **data not held**. Both groups are retried on another node without
 blaming the node that answered; see [Retry, CU, and caching](#retry-cu-and-caching).
+Code 2020 is retried without blame too.
 The refusals 2001, 2008, 2009, 2010 and 2016 were terminal before v1.6.0. On REST, the
 status-to-code map is in [REST status codes](#rest-status-codes).
 
@@ -423,7 +482,12 @@ node refuses, the caller gets the first refusal unchanged, with HTTP 200 and
 `router-identified-node-error: true` (see
 [Response headers](../api/directives.md#response-headers)). A refusal is
 non-retryable and is **not** charged against the node that sent it: it is about the
-transaction or the chain, not the node's health.
+transaction or the chain, not the node's health. On REST, a refusal such as an account
+sequence mismatch that comes back while another node's copy may have run (that node
+answered a `5xx`, a `429` or a `409`, or never answered) gives the caller `OUTCOME_UNKNOWN`
+instead, because that copy may hold the transaction. See
+[What the caller gets on REST](../configuration/failover/backup.md#on-rest). This is so on
+routers built after v1.8.0.
 
 Tendermint RPC `broadcast_tx_sync` and `broadcast_tx_commit` (its `check_tx`), and gRPC
 `BroadcastTx`, are read the same way, with the same codes. Only these broadcasts are read this
