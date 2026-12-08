@@ -16,7 +16,7 @@ These docs are for the open-source core (PolyForm Noncommercial license); manage
 ## Getting started
 
 - [Quick start](https://docs.magmadevs.com/): Get Smart Router running in three commands - clone the repo, start it with Docker Compose, and send your first JSON-RPC relay.
-- [Why Smart Router?](https://docs.magmadevs.com/why/): Cost reduction via caching, reliability via failover, full request visibility, target use cases, and how it differs from a reverse proxy.
+- [Why Smart Router?](https://docs.magmadevs.com/why/): Failover, cross-validation, caching, transaction broadcasting, multi-chain support and observability, without building your own RPC proxy.
 
 ## Run Smart Router
 
@@ -33,9 +33,9 @@ These docs are for the open-source core (PolyForm Noncommercial license); manage
 ## Configure
 
 - [Configure](https://docs.magmadevs.com/configuration/): Overview of routing, node selection, caching, and failover configuration.
-- [Connect your app](https://docs.magmadevs.com/api/url/): Endpoint URLs and client samples for viem, ethers, web3.py, and cosmjs.
-- [Config file](https://docs.magmadevs.com/configuration/config-file/): Structure of the Smart Router YAML config file - projects, upstreams, selection, and failover.
-- [Authentication](https://docs.magmadevs.com/configuration/authentication/): Secure your router endpoints with authentication and access control.
+- [Connect your app](https://docs.magmadevs.com/api/url/): Endpoint URLs, client samples for viem, ethers, web3.py, and cosmjs, and the WebSocket subscription id (`rs_…`, not `0x` hex).
+- [Config file](https://docs.magmadevs.com/configuration/config-file/): Structure of the Smart Router YAML config file - listeners, upstreams, backups, cache, and cross-validation.
+- [Authentication](https://docs.magmadevs.com/configuration/authentication/): Authenticate Smart Router to upstream nodes and keep credentials out of committed YAML. Put client authentication in a proxy.
 - [Request headers](https://docs.magmadevs.com/api/directives/): Per-request header directives to pin a provider, force a cache refresh, override the timeout, or enable debug logging.
 - [RPC node selection](https://docs.magmadevs.com/configuration/projects/selection-policies/): QoS-weighted provider selection by latency, sync status, and availability, tuned per method category.
 - [Cross-validation](https://docs.magmadevs.com/configuration/failover/cross-validation/): Require consensus across multiple providers before returning a response - the layer that defends against RPC data-poisoning.
@@ -46,9 +46,9 @@ These docs are for the open-source core (PolyForm Noncommercial license); manage
 - [Failover & retry](https://docs.magmadevs.com/configuration/failover/): The configurable failover pipeline that every relay flows through.
 - [Retry](https://docs.magmadevs.com/configuration/failover/retry/): Retry failed responses on a different provider.
 - [Hedge](https://docs.magmadevs.com/configuration/failover/hedge/): Hedge slow requests in parallel against a second provider.
-- [Timeout](https://docs.magmadevs.com/configuration/failover/timeout/): Configure per-request and per-provider timeouts.
-- [Integrity](https://docs.magmadevs.com/configuration/failover/integrity/): Validate response integrity before returning it to the client.
-- [Circuit breaker](https://docs.magmadevs.com/configuration/failover/circuit-breaker/): Stop routing to unhealthy providers until they recover.
+- [Timeout](https://docs.magmadevs.com/configuration/failover/timeout/): Set the overall request budget and the per-attempt window.
+- [Integrity](https://docs.magmadevs.com/configuration/failover/integrity/): Skip lagging nodes before latest-block requests.
+- [Circuit breaker](https://docs.magmadevs.com/configuration/failover/circuit-breaker/): End a request early when no node is left to try.
 
 ## Interfaces
 
@@ -63,6 +63,7 @@ These docs are for the open-source core (PolyForm Noncommercial license); manage
 
 - [Supported chains](https://docs.magmadevs.com/reference/chains/): Chain-agnostic JSON specs for {{ chains.total }} chains ({{ chains.mainnet }} with a mainnet, {{ chains.testnet }} with a testnet) across EVM, Cosmos/Tendermint, Solana, and more.
 - [Chain specs](https://docs.magmadevs.com/reference/chains/specs/): How specs declare API methods, parser rules, finality parameters, and capability flags.
+- [TRON](https://docs.magmadevs.com/reference/chains/tron/): java-tron's JSON-RPC and its two HTTP APIs, /wallet (latest state) and /walletsolidity (confirmed state), and how the solidity add-on routes the second.
 - [Examples](https://docs.magmadevs.com/reference/chains/examples/): Ready-to-run example configurations per chain.
 - [Ethereum](https://docs.magmadevs.com/reference/chains/ethereum/): Example config for Ethereum.
 - [Solana](https://docs.magmadevs.com/reference/chains/solana/): Example config for Solana.

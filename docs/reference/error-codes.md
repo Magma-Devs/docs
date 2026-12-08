@@ -40,7 +40,7 @@ The rules that map a node's reply to a code live in
 
 | Layer | Range | Category | Means | Typical retryable? |
 | --- | --- | --- | --- | --- |
-| [`PROTOCOL_*`](#layer-a-protocol-errors-protocol_-10001999) | 1000s | Internal | The router's own internals: connection, session, consistency. | Mostly **yes** |
+| [`PROTOCOL_*`](#layer-a-protocol-errors-protocol_-10001999) | 1000s | Internal | The router's own internals: connection, session, consistency. | Mixed: transport and consistency errors can retry; no-provider, canceled, rate-limit, batch-size, session/CU and subscription errors are terminal |
 | [`NODE_*`](#layer-b-node-errors-node_-20002999) | 2000s | External | The node responded with an error (5xx, rate-limit, syncing, method-not-found). | Mixed |
 | [`CHAIN_*`](#layer-c-blockchain-errors-chain_-30003999) | 3000s | External | The chain's execution/state layer (revert, nonce, block-not-found). | Mixed |
 | [`USER_*`](#layer-d-user-errors-user_-40004999) | 4000s | External | The client sent a bad request (malformed JSON, invalid params). | **No** |
@@ -156,9 +156,9 @@ chains.
 | 1009 | `PROTOCOL_NETWORK_UNREACHABLE` | Network or host unreachable (no route) | Yes |
 | 1010 | `PROTOCOL_NO_PROVIDERS` | No nodes/pairings available | No |
 | 1011 | `PROTOCOL_ALL_ENDPOINTS_DISABLED` | All node endpoints disabled | No |
-| 1012 | `PROTOCOL_PROVIDER_UNAVAILABLE` | Node service unavailable (gRPC UNAVAILABLE) | Yes |
-| 1013 | `PROTOCOL_PROVIDER_ABORTED` | Node aborted (gRPC ABORTED) | Yes |
-| 1014 | `PROTOCOL_PROVIDER_DATA_LOSS` | Node data loss (gRPC DATA_LOSS) | Yes |
+| 1012 | `PROTOCOL_PROVIDER_UNAVAILABLE` | The router could not deliver a gRPC call to the upstream: no stream was opened, for example after a failed TLS handshake or when the node's name resolves to no address. Also logged when a request pinned with `router-select-provider` cannot be served by that upstream. A node's own gRPC UNAVAILABLE is `NODE_SERVICE_UNAVAILABLE` (2006) | Yes |
+| 1013 | `PROTOCOL_PROVIDER_ABORTED` | Reserved; not produced by Smart Router. A node's gRPC ABORTED is `NODE_ABORTED` (2019) | Yes |
+| 1014 | `PROTOCOL_PROVIDER_DATA_LOSS` | Reserved; not produced by Smart Router. A node's gRPC DATA_LOSS is `NODE_INTERNAL_ERROR` (2003) | Yes |
 | 1015 | `PROTOCOL_INSUFFICIENT_PROVIDERS` | Insufficient providers available for addon or cross-validation | No |
 | 1020 | `PROTOCOL_RATE_LIMITED` | Router-side rate limit exceeded | No |
 | 1021 | `PROTOCOL_MAX_CU_EXCEEDED` | Maximum compute units exceeded for session | No |
@@ -212,7 +212,7 @@ matcher looks for.
 | 2016 | `NODE_UNAUTHORIZED` | Upstream rejected the router's credentials on JSON-RPC or gRPC; another node's credentials may work | Yes | HTTP 401 on JSON-RPC and gRPC. A REST HTTP 401 is 2018 |
 | 2017 | `NODE_DATA_NOT_HELD` | Node does not hold the requested data: pruned, not seen yet, or never existed | Yes | REST HTTP 404; gRPC 5 (`NOT_FOUND`), gRPC 11 (`OUT_OF_RANGE`) |
 | 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule, proxy auth, protocol, region; another node may serve it | Yes | REST HTTP 401, 402, 403, 407, 426, 451 |
-| 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`) |
+| 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped, and by CometBFT's `broadcast_tx_commit` for a transaction that passed `CheckTx` but was not committed within the node's timeout. The transaction may still land; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`); Tendermint RPC -32603 `timed out waiting for tx to be included in a block` |
 | 2101 | `NODE_BITCOIN_WARMUP` | Node still warming up (Bitcoin -28) | Yes | - |
 | 2102 | `NODE_BITCOIN_INITIAL_DOWNLOAD` | Node in initial block download (Bitcoin -10) | Yes | - |
 | 2103 | `NODE_BITCOIN_NOT_CONNECTED` | Node has no peers (Bitcoin -9) | Yes | - |
@@ -241,10 +241,10 @@ exist only where retryability differs from the generic pattern.
 | 3004 | `CHAIN_GAS_TOO_LOW` | Intrinsic gas too low | No | EVM |
 | 3005 | `CHAIN_GAS_LIMIT_EXCEEDED` | Exceeds block gas limit | No | EVM |
 | 3006 | `CHAIN_TX_UNDERPRICED` | Transaction gas price too low | No | EVM |
-| 3007 | `CHAIN_TX_ALREADY_KNOWN` | Transaction already in mempool | No | EVM, Starknet, XRP |
+| 3007 | `CHAIN_TX_ALREADY_KNOWN` | Transaction already in mempool | No | EVM, Starknet, XRP, Cosmos |
 | 3008 | `CHAIN_TX_REPLACEMENT_UNDERPRICED` | Replacement tx gas too low | No | EVM |
 | 3009 | `CHAIN_MEMPOOL_FULL` | Mempool/tx pool is full | No | EVM, Cosmos |
-| 3010 | `CHAIN_TX_TOO_LARGE` | Transaction exceeds size limit | No | EVM, Solana |
+| 3010 | `CHAIN_TX_TOO_LARGE` | Transaction exceeds size limit | No | EVM, Solana, Cosmos |
 | 3011 | `CHAIN_MAX_FEE_BELOW_BASE` | Max fee per gas below base fee | No | EVM (EIP-1559) |
 | 3012 | `CHAIN_INVALID_SEQUENCE` | Invalid sequence (Cosmos nonce equivalent) | No | Cosmos |
 | 3013 | `CHAIN_INSUFFICIENT_FEE` | Insufficient fee | No | Cosmos |
@@ -339,6 +339,47 @@ such as the one `simulate` returns, is the answer the caller asked for. A batch 
 carries a submit is refused with `USER_INVALID_REQUEST` before any node is called.
 The reason is that a batch is classified by its envelopes alone, so a rejection
 inside one would again read as a success.
+
+---
+
+## Cosmos broadcast refusals
+
+A Cosmos node refuses a transaction broadcast with HTTP 200 and says so in
+`tx_response.code`, where `0` means it took the transaction. So on a REST
+`POST /cosmos/tx/v1beta1/txs` reply, the router reads `tx_response.code` and
+`tx_response.codespace` and classifies the refusal by them, whether or not the reply
+has a `raw_log`:
+
+| Refusal (`codespace` / `code`) | Code |
+| --- | --- |
+| `sdk` / 32 (account sequence mismatch) | `CHAIN_INVALID_SEQUENCE` |
+| `sdk` / 19 (transaction already in the mempool) | `CHAIN_TX_ALREADY_KNOWN` |
+| `sdk` / 13 (insufficient fee) | `CHAIN_INSUFFICIENT_FEE` |
+| `sdk` / 5 (insufficient funds) | `CHAIN_INSUFFICIENT_FUNDS` |
+| `sdk` / 4 (signature verification failed) | `CHAIN_INVALID_SIGNATURE` |
+| `sdk` / 9 (unknown signer account) | `CHAIN_ACCOUNT_NOT_FOUND` |
+| `sdk` / 11 (out of gas) | `CHAIN_OUT_OF_GAS` |
+| `sdk` / 20 (mempool is full) | `CHAIN_MEMPOOL_FULL` |
+| `sdk` / 21 (transaction too large) | `CHAIN_TX_TOO_LARGE` |
+| Any other code, or a module's own codespace | `CHAIN_TX_REJECTED` |
+
+A reply with a block `height` above `0` (`BROADCAST_MODE_BLOCK`, served before Cosmos SDK
+v0.47) is not a refusal, whatever its `code`: the transaction ran, and the code is its outcome.
+
+As on the XRP Ledger, this matters for writes. A broadcast goes to every upstream and
+the caller gets the first acceptance, so a refusal that arrives first, such as one
+from a node that already has the transaction, does not end the broadcast. When every
+node refuses, the caller gets the first refusal unchanged, with HTTP 200 and
+`router-identified-node-error: true` (see
+[Response headers](../api/directives.md#response-headers)). A refusal is
+non-retryable and is **not** charged against the node that sent it: it is about the
+transaction or the chain, not the node's health.
+
+Tendermint RPC `broadcast_tx_sync` and `broadcast_tx_commit` (its `check_tx`), and gRPC
+`BroadcastTx`, are read the same way, with the same codes. Only these broadcasts are read this
+way. A transaction read back later, such as `GET /cosmos/tx/v1beta1/txs/{hash}`, is an ordinary
+answer even when its `code` is not `0`, and so is a `broadcast_tx_commit` whose `tx_result`
+failed: that transaction ran.
 
 ---
 

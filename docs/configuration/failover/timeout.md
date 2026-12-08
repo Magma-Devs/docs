@@ -1,6 +1,6 @@
 ---
 title: "Timeout"
-description: "Configure per-request and per-provider timeouts."
+description: "Set the overall request budget and the per-attempt window that starts another node attempt."
 ---
 
 # Timeout
@@ -19,6 +19,10 @@ If both are set:
 - The **overall** timeout caps the whole relay, including all retries and hedges. When it fires, the client gets the most useful result available (the best partial response, or a timeout error). It is never shorter than the per-attempt window.
 - The **per-attempt window** is how long a node is expected to take. When it passes with no answer, Smart Router sends the same request to another node. This is a [hedge](hedge.md). The first attempt is **not** cancelled. It keeps running, and whichever attempt answers first wins. The window is the more important setting for tuning tail latency.
 
+A method's window is its compute units × `100ms`, raised to the `--min-relay-timeout` floor. With the `1s` floor, `eth_blockNumber` (10 CU) gets `1s` and `eth_call` (20 CU) gets `2s`. A method whose chain spec sets its own timeout uses that timeout instead, and a hanging call adds twice the chain's block time.
+
+The [Helm chart](../../deployment/kubernetes.md#the-helm-chart) sets the floor to `10s`, so on a chart install a method up to 100 CU gets a `10s` window, unless its chain spec sets its own timeout or it is a hanging call.
+
 ## What happens when the window passes
 
 The window starts the next attempt. It does not end the current one. An attempt ends only when the request ends: a node answers, the [retry policy](retry.md) stops, or the overall budget runs out.
@@ -27,7 +31,7 @@ A method that is slower than its window still succeeds, as long as it answers wi
 
 A node that has still not answered when the overall budget runs out counts as unresponsive and loses score. A node that was cancelled because another node answered first is not penalized.
 
-If a write (for example `eth_sendRawTransaction`) ends before any node answers, the client gets an HTTP 500. The error says the transaction status is unclear, not that it failed. The write may already have been broadcast, so check on-chain before you resubmit it.
+If a write (for example `eth_sendRawTransaction`) ends before any node answers, the reply says the transaction's status is unknown, not that it failed. On JSON-RPC and Tendermint RPC it is HTTP 200 with the router's error `-32096` and `Router-Write-Outcome: unknown`; on REST it is HTTP 500 (`transaction status unclear`). The write may already have been broadcast, so check on-chain before you resubmit it. See [what the caller gets](backup.md#what-the-caller-gets-when-neither-tier-can-serve).
 
 ## The header override
 
@@ -61,11 +65,11 @@ See [Directives](../../api/directives.md).
 | p99 latency dominated by one slow attempt | lower `--min-relay-timeout` (hedge sooner) |
 | Heavy methods (`debug_*`) hedged on every call | raise `router-relay-timeout` per request (up to the method's own budget), not the global floor. To go beyond that budget, set `--max-caller-relay-timeout` |
 | Whole-relay timeouts in logs | raise `--default-processing-timeout`, or find out why retries do not succeed |
-| Many clients hit timeouts on the first attempt | raise `--min-relay-timeout` |
+| Healthy upstreams are hedged on most requests | raise `--min-relay-timeout` to delay hedging; this does not extend the request budget |
 
 ## Common pitfalls
 
-- **Setting the window ≥ overall.** The router does not crash. It raises the overall budget to match the window, so the window never passes before the request ends, and no hedge is ever sent.
+- **Setting the global floor ≥ overall.** At startup, `--min-relay-timeout` is capped to half `--default-processing-timeout`. To avoid hedging for one request, use a header window at or above its budget, within the header limits above.
 - **Setting the window below upstream RTT.** Healthy nodes still answer, but every request gets hedged, so you pay for extra upstream calls on each one. If `smartrouter_hedge_total` tracks your request rate on healthy upstreams, raise the floor.
 - **Header override below the floor.** The header is *not* clamped to `--min-relay-timeout`, only to `300ms`. If a client sends `router-relay-timeout: 100ms`, the attempt gets `300ms` even when `--min-relay-timeout` is `1s`. The flag only sets the server-derived default, not an explicit override.
 - **Header override above the budget.** A client that asks for more than the request's own budget gets that budget, unless the operator set `--max-caller-relay-timeout`. Check `Router-Relay-Timeout-Applied` on the response to see what was used.
@@ -78,7 +82,7 @@ There is no dedicated timeout counter. Timeouts show up in the latency, retry an
 |---|---|
 | `smartrouter_end_to_end_latency_milliseconds` | router-level end-to-end relay latency (histogram; ms buckets to 30 000) |
 | `rpc_endpoint_end_to_end_latency_milliseconds` | per-endpoint latency; use it to find the slow upstream |
-| `smartrouter_hedge_total` | hedges sent because an attempt outlived its window |
+| `smartrouter_hedge_total` | requests that hedged because an attempt outlived its window |
 | `smartrouter_retries_total` | retries triggered when an attempt returns an error |
 | `smartrouter_total_errored` | relays that ultimately failed, including overall-budget exhaustion |
 | Tracing | each attempt span has a duration and an outcome status |
