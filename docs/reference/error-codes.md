@@ -192,6 +192,14 @@ caller gets the router's `502`. A url's checks (at startup, on re-verification a
 `smartrouter health`) and its block polls follow the same rule, so a url that redirects
 off its site fails its checks too.
 
+A REST write follows a redirect only when it is a 307 or 308 to the node url's own host or
+a subdomain of it, on the same terms (http to https, never back, up to ten hops). Those
+resend the identical method and body, so the node they point to answers for the write. A
+write never follows a 301, 302 or 303, which would turn it into a `GET` without its body,
+nor a redirect to another site; with no node answering, the caller gets the router's
+`502`. What the write's reply then means is in
+[What the caller gets on REST](../configuration/failover/backup.md#on-rest).
+
 #### A 2xx that is not JSON
 
 Any 2xx body is the node's answer, unless the chain's spec opts in by declaring
@@ -485,7 +493,8 @@ non-retryable and is **not** charged against the node that sent it: it is about 
 transaction or the chain, not the node's health. On REST, a refusal such as an account
 sequence mismatch that comes back while another node's copy may have run (that node
 answered a `5xx`, a `429` or a `409`, or never answered) gives the caller `OUTCOME_UNKNOWN`
-instead, because that copy may hold the transaction. See
+instead, because that copy may hold the transaction. A node that answers it already holds
+the transaction (code 19) is passed back as before, even beside another node's `5xx`. See
 [What the caller gets on REST](../configuration/failover/backup.md#on-rest). This is so on
 routers built after v1.8.0.
 
