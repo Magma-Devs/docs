@@ -114,8 +114,10 @@ Things to know before you turn it on:
   `smartrouter_chain_idle` is `1`.
 - **Subscriptions do not keep a chain awake.** An open `eth_subscribe` neither keeps a
   chain active nor wakes it. Unary requests over a websocket do.
-- **A disabled upstream recovers at the next epoch or after the wake.** Re-enabling an
-  upstream needs polls, so while a chain is idle it waits.
+- **A disabled upstream does not recover through polls while the chain is idle.** It comes
+  back at the next full verification pass that finds it passing (`--verifications-interval`),
+  through the background health prober, when a request it is lent as the last chance
+  succeeds, or after the wake. An epoch boundary alone does not bring it back.
 
 ### Polling slower than the chain
 
@@ -244,7 +246,9 @@ See [Metrics](metrics.md).
 | `--relays-health-enable` | `true` | Enable relay health checks. When `false`, `/readyz` and `/metrics/overall-health` always report `503`, so keep it on when you use a Kubernetes readiness probe. |
 | `--relays-health-interval` | `5m` | Interval between health checks while a chain is healthy. A client relay that an upstream answers with a result delays the probe, so this is how often an idle chain is re-checked. See [When readiness changes](metrics.md#when-readiness-changes). |
 | `--relays-health-unhealthy-interval` | `15s` | Probe interval while a chain is unhealthy, clamped to `--relays-health-interval`. It is also the longest a client relay that no upstream answered waits for the next probe. A router that is not ready gets no client relays, so this interval limits how fast `/readyz` follows upstreams going out of reach and coming back. |
-| `--epoch-duration` | `15m` | Duration of each epoch (e.g. `30m`). Epochs always run: if unset or `0`, the router uses `15m`. At each epoch boundary the router re-verifies the upstreams and rebuilds the serving tier. Between epochs, each spec check an upstream is failing is retried on its own schedule (`--verification-retry-delay`), so an upstream can be taken out or come back before the next epoch. |
+| `--epoch-duration` | `15m` | Duration of each epoch (e.g. `30m`). Epochs always run: if unset or `0`, the router uses `15m`. Every router computes the same boundaries from the wall clock. At a boundary the router only rotates its sessions: it sends no spec checks and does not switch disabled node urls back on. Spec checks run on their own schedule, `--verifications-interval`. |
+| `--verifications-interval` | `15m` | How often each chain re-runs every spec check against every upstream (a full verification pass), independent of epochs. Startup verifies once. Each chain's first pass after that comes `min(--verifications-jitter, --verifications-interval)` plus a random offset inside the interval later: 2 to 17 minutes with the defaults, spread out even when a whole fleet starts at once. Each later pass waits the interval plus a random part of `--verifications-jitter` after the previous pass ends, so a slow pass never overlaps the next. Must be greater than `0`. See [Spec verification failures](metrics.md#spec-verification-failures). |
+| `--verifications-jitter` | `2m` | The random spread added to each wait between full verification passes, so routers sharing an upstream account do not check it in the same second. The offset comes from each router's random startup id and the chain, so identical replicas still spread. `0` turns the spread off: every pass, the first included, waits exactly `--verifications-interval`. Must not be negative. |
 | `--verification-retry-delay` | `30s` | How long a spec check an upstream is failing waits for its first retry. Each check has its own wait, and each retry that still finds it failing doubles it, up to `--verification-retry-max-delay`, plus up to 20% jitter. `0` or less uses `30s`. See [Spec verification failures](metrics.md#spec-verification-failures). |
 | `--verification-retry-max-delay` | `15m` | The longest a failing spec check waits between retries. A value below `--verification-retry-delay` acts as that delay. |
 | `--shutdown-grace-period` | `25s` | Graceful-shutdown deadline for in-flight requests and WS clients. |
