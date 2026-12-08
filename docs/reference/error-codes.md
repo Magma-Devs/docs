@@ -22,8 +22,8 @@ to rotate to another node.
     [`smartrouter_errors_total`](metrics.md#classified-errors-smartrouter_errors_)
     metric. Use this page to read those logs and metrics. The router writes a reply
     itself only in a few cases: a request it refuses, a write whose outcome is unknown,
-    and a request no node answered. On a JSON-RPC or Tendermint RPC `POST`, the reply to
-    a read no node answered carries the code as `router_error_code` and
+    and a request no node answered. On JSON-RPC and Tendermint RPC, over `POST` or
+    WebSocket, the reply to a read no node answered carries the code as `router_error_code` and
     `router_error_name`. These pages list the replies the router writes:
     [JSON-RPC](../interfaces/jsonrpc.md#replies-the-router-writes),
     [REST](../interfaces/rest.md#replies-the-router-writes),
@@ -276,6 +276,7 @@ exist only where retryability differs from the generic pattern.
 | 3205 | `CHAIN_DATA_NOT_AVAILABLE` | Historical data not available | Yes | Universal |
 | 3206 | `CHAIN_BLOCK_TOO_OLD` | Block results only for recent blocks | Yes | Cosmos |
 | 3207 | `CHAIN_LOG_RESPONSE_TOO_LARGE` | Log query returned too many results | No | EVM |
+| 3208 | `CHAIN_RESPONSE_TOO_LARGE` | Answer larger than the node serves in one reply, on every node alike (CometBFT genesis: use `genesis_chunked`) | No | Cosmos |
 
 Chain-specific Tier-2 ranges also exist for **Solana** (3300-3319), **Starknet**
 (3320-3339), **Bitcoin/UTXO** (3340-3359), and **NEAR** (3360-3379). See the

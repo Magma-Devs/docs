@@ -17,7 +17,7 @@ writes itself.
 | What comes in | What the router does |
 | --- | --- |
 | `POST` on any path, with a JSON-RPC body | Sends the body to a node byte for byte, so the node sees your own `id`. The path and query string are not passed on: the request goes to the node's URL from the config file. |
-| A URI-style `GET`, for example `/status` or `/block?height=5` | Turns it into a JSON-RPC request and sends it to the node as a `POST`: the path is the method, each query value is a string parameter, and the `id` is `1`. See [URI requests](#uri-requests). |
+| A URI-style `GET`, for example `/status` or `/block?height=5` | Sends it to the node as that `GET`, with your path and query and no body. The path is the method. See [URI requests](#uri-requests). |
 | A batch (a JSON array) | Sends the whole array to one node, as on [JSON-RPC](jsonrpc.md#batches). |
 | `broadcast_tx_sync`, `broadcast_tx_async`, `broadcast_tx_commit`, `broadcast_evidence` | Sends it to several nodes at once. See [Writes](#writes). |
 | A method the chain's spec does not list | Sends it to a node anyway. If that node refuses it as unknown, the refusal is the answer and no other node is asked. |
@@ -33,19 +33,18 @@ node URL.
 
 ### URI requests
 
-A URI-style `GET` such as `/block?height=5` becomes a JSON-RPC request to the node like
-this one:
+A URI-style `GET` such as `/block?height=5` goes to the node as that `GET`, with your
+path and query and no body.
 
-```json
-{"jsonrpc":"2.0","id":1,"method":"block","params":{"height":"5"}}
-```
-
-- Every value is sent as a string, exactly as it is in the URL after URL decoding. A
-  quoted value keeps its quotes.
-- A key that appears twice becomes one value, joined with commas.
-- A pair that cannot be decoded, such as `?height=%zz`, is dropped without an error.
+- Your path goes under the node URL's own path, and your query after the node URL's own
+  query. A query parameter that the node URL already sets is left out of yours. The rest
+  of your query goes as you sent it.
+- The router reads the path as the method, to route and cache the request.
 - The router does not check the values. The node judges them.
-- The node's reply carries `id: 1`, because that is the `id` the router sent.
+- The node's reply reaches you as the node sent it. CometBFT answers a URI request with
+  `id: -1`.
+- A `GET` of `/`, with or without a query, names no method. The router answers it
+  without calling a node (see [Requests the router answers itself](#requests-the-router-answers-itself)).
 
 ## Requests the router answers itself
 
@@ -56,7 +55,8 @@ The router answers these without calling a node.
 | The body is not valid JSON | `500` | The plain text `Internal Error` |
 | An empty batch, or a batch that mixes two add-ons | `500` | The plain text `Internal Error` |
 | A batch larger than `--max-batch-request-size` (default: no limit) | `429` | Code `429`, `Batch request size exceeded`, `id: 1` |
-| A method the spec lists but disables | `500` | Error code `555`, see below |
+| A `GET` of `/`, with or without a query, or a `POST` with an empty body | `200` | `-32601` `Method not found`, `id: 1` |
+| A method the spec disables, or one that only a disabled API collection lists, its own or an imported one | `500` | Error code `555`, see below |
 
 The shape of a router error depends on the request:
 
@@ -67,7 +67,7 @@ The shape of a router error depends on the request:
 - **`GET`:** `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}`
 
 `Error_GUID` is the request id. When the reply carries a `Router-Guid` header, it holds
-the same value.
+the same value. A URL or IP address in `<reason>` reads `[address]`.
 
 ## How the router reads a Tendermint RPC reply
 
@@ -110,7 +110,12 @@ then the general JSON-RPC rules.
   already in the mempool (`tx already exists in cache`) is `CHAIN_TX_ALREADY_KNOWN`. A
   full mempool, a transaction that is too large, a height above the chain's, an unknown
   transaction and a `broadcast_tx_commit` that timed out waiting for its block have rows
-  too. None of these counts against the node. A request that is wrong on every node,
+  too. A node whose configuration leaves out what you asked for (`transaction indexing is
+  disabled`, `node is not persisting abci responses`), or that does not hold it for that
+  height (`could not find results for height #5`), is asked of another node. `genesis
+  response is large, please use the genesis_chunked API instead` is
+  `CHAIN_RESPONSE_TOO_LARGE` (3208): every node answers it alike, so the first node's
+  reply answers you. None of these counts against the node. A request that is wrong on every node,
   such as a height below 1 or a query that does not parse, is `USER_INVALID_PARAMS`, and
   the first node's reply answers you. A `-32603` whose reason has no row is
   `NODE_INTERNAL_ERROR`: retried, and counted against the node.
@@ -198,11 +203,12 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
 | Case | Status | Body |
 | --- | --- | --- |
 | A request refused before any node is called | See [Requests the router answers itself](#requests-the-router-answers-itself) | |
-| No node answered a read, on `POST` | `502`, or `504` for a timeout | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"no answer from upstream: <cause>","data":{"guid":"<guid>","router_error_code":<code>,"router_error_name":"<name>"}}}`. On a timeout the message is `no answer from upstream within <timeout>`. |
-| No node answered a read, on `GET` | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <cause>"}` |
+| No node answered a read, on `POST` | `502`, or `504` for a timeout | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"no answer from upstream: <kind of failure>","data":{"guid":"<guid>","router_error_code":<code>,"router_error_name":"<name>"}}}`. The kind of failure is a short phrase such as `connection refused`, `connection reset` or `DNS lookup failed`, and names no address. On a timeout the message is `no answer from upstream within <timeout>`. |
+| No node answered a read, on `GET` | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <kind of failure>"}` |
 | A write that no node accepted and that may have run | `200` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32096,"message":"Status unknown - this transaction may have been broadcast. Look up this transaction by the hash of your signed bytes before signing anything new.","data":{"guid":"<guid>","router_error":"OUTCOME_UNKNOWN","write_outcome":"unknown"}}}`, with `Router-Write-Outcome: unknown`. On a `GET` the `id` is `-1`. |
 | A write of which no copy left the router | `200` | The same shape with `-32093` `NO_PROVIDER_ANSWER` (or `-32092`, `-32091`), `write_outcome` `not_sent`, and `Router-Write-Outcome: not_sent` |
-| Over the WebSocket: a failed request | - | `{"Error_Received":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}` |
+| Over the WebSocket: a `subscribe` or `unsubscribe` that failed | - | `{"Error_Received":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<sentence>\"}"}`. This one is not shaped like JSON-RPC. The sentence is `could not start subscription` or `upstream unsubscribe failed`. When the router refused the request itself, for example over a limit, the reason is in the sentence too. |
+| Over the WebSocket: any other failed request | - | The reply the same request gets over `POST`, without its status and headers: a node's JSON-RPC reply as it came, or the router's JSON-RPC error with your `id` and the `guid` in `error.data` |
 
 `guid` is the request id the `Router-Guid` header carries. A reply that is a node error
 carries the header `router-identified-node-error: true`; the router's own replies do not.
@@ -225,14 +231,15 @@ curl -s http://127.0.0.1:3362 \
 {"jsonrpc":"2.0","id":3,"result":{"node_info":{...},"sync_info":{...},...}}
 ```
 
-**A URI read.** The router sends it to the node as JSON-RPC with `id: 1`.
+**A URI read.** The router sends it to the node as that `GET`. CometBFT answers with
+`id: -1`.
 
 ```bash
 curl -s 'http://127.0.0.1:3362/block?height=5'
 ```
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"block_id":{...},"block":{...}}}
+{"jsonrpc":"2.0","id":-1,"result":{"block_id":{...},"block":{...}}}
 ```
 
 **A broadcast every node refused.** A refusal is a node error, so an acceptance from

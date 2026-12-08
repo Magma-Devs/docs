@@ -6,9 +6,9 @@ description: "How Smart Router serves GraphQL: what it accepts and refuses, how 
 # GraphQL interface
 
 Smart Router serves GraphQL chains on a listener with `api-interface: graphql`. Today that is
-Sui mainnet (`chain-id: SUI`). This page covers what the router accepts, what it refuses before
-calling a node, how it reads a node's reply, what a write returns, and every reply the router
-writes itself.
+Sui: mainnet (`chain-id: SUI`), testnet (`SUIT`) and devnet (`SUID`). This page covers what
+the router accepts, what it refuses before calling a node, how it reads a node's reply, what a
+write returns, and every reply the router writes itself.
 
 !!! info "A node's reply reaches you unchanged"
     The router sends your request body to the node byte for byte. It passes the node's reply

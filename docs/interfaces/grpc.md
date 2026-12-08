@@ -25,7 +25,7 @@ sends itself.
 | Server reflection, for example `grpcurl list` | Answered by the router. See [Reflection and descriptors](#reflection-and-descriptors). |
 | `grpc.health.v1.Health` | Answered by the router. It never reaches a node. |
 | gRPC-Web | Served on the same port. |
-| A JSON request body (first byte `{` or `[`) | Converted to protobuf with the method's descriptor. The reply is protobuf. JSON that the method's message cannot read is refused with `INVALID_ARGUMENT`. |
+| A JSON request body (first byte `{` or `[`) | Converted to protobuf with the method's descriptor. The reply is protobuf. JSON that the method's message cannot read is refused with `INVALID_ARGUMENT`. When no node gives the router the method's descriptor, the request reaches no node (see [Replies the router writes](#replies-the-router-writes)). |
 | `GET` on the health path (default `/router/health`) | `200 Healthy` or `503 Unhealthy` |
 | `OPTIONS` | `204`, with the CORS headers |
 
@@ -35,7 +35,8 @@ You set the interface per listener with `api-interface: "grpc"` in the
 - The listener speaks HTTP/2 without TLS. With `tls-enabled: true` it uses a
   self-signed certificate made at start. With grpcurl, use `-plaintext` without TLS, or
   `-insecure` with it.
-- The router accepts a message of up to 512 MB, from a client and from a node.
+- The router accepts a message of up to 512 MB from a client, and from a node unless the
+  node URL's `grpc-config` sets `max-receive-message-size`.
 - A node URL must start with `grpc://` or `grpcs://`.
 
 ## Reflection and descriptors
@@ -47,14 +48,18 @@ subscription, and which headers pass.
 The router needs a method's descriptor for a few things: answering reflection, reading
 the block from a request or a reply, finding streaming methods, serving a stream, and
 converting a JSON body. Descriptors come from the node's own server reflection, or from
-a descriptor file, as set by `grpc-config` below. At start, the router asks each node
+a descriptor file, as set by `grpc-config` below. When a node gives none for a method, the
+router uses the one another node of the chain gave, if that node's URL has the same
+`descriptor-source` and descriptor file. At start, the router asks each node
 for its services. It waits up to 15 seconds for this, then starts anyway.
 
 **The router answers reflection itself.** It serves reflection v1 and v1alpha from a
 snapshot of one node, so `grpcurl list` and `grpcurl describe` work against the router.
 
 - The list shows that node's services, not the spec's.
-- The node is the first one with a current snapshot, primary nodes before backups.
+- The node is the first one with a current snapshot, primary nodes before backups. A node
+  held out of rotation because a spec check could not run is skipped while another node
+  is in rotation.
 - A snapshot is refreshed once it is 10 minutes old.
 - Reflection is never forwarded to a node.
 - With `descriptor-source: file`, reflection works even when the node serves none.
@@ -69,6 +74,13 @@ Each gRPC node URL can carry a `grpc-config` block.
 | `descriptor-set-path` | none | A binary `FileDescriptorSet`. It is read once, so a change needs a restart. Required for `file`. With `hybrid` and no file, only reflection is used. |
 | `reflection-timeout` | `5s` | Time for one descriptor lookup. Must be between `100ms` and `30s`. |
 | `allow-insecure` | `false` | Allows a `grpc://` URL. A `grpc://` URL needs it even with `auth-config.use-tls`. This is a different field from `auth-config.allow-insecure`, which skips certificate checks. |
+| `max-receive-message-size` | 512 MB | The largest reply the router accepts from this node, in bytes. `0` keeps 512 MB. |
+
+A node URL whose `grpc-config` cannot work is left out at start, with the reason in the
+log: `file` without `descriptor-set-path`, an unknown `descriptor-source`, a
+`reflection-timeout` outside `100ms` to `30s`, or a negative `max-receive-message-size`.
+When none of a chain's primary gRPC URLs is valid, those are kept, with a warning, and
+every request through them fails.
 
 ## Metadata
 
@@ -101,14 +113,16 @@ block, and in the cache key. The header is forwarded to the node, and the node's
 ## How the router reads a gRPC reply
 
 Any status other than `OK` is a node error. To tell whether an `OK` reply is an error, the
-router reads the body of one method only, Cosmos `BroadcastTx`.
+router reads the body of two methods only: Cosmos `BroadcastTx`, and on Sui
+`ExecuteTransaction`, whose `OK` reply is a node error when it is not a valid protobuf
+message.
 
 A Cosmos `BroadcastTx` reply with status `OK`, a `tx_response.code` that is not `0` and
 no block height is the node refusing the transaction. The router reads it as a node error,
 as it does the same reply on [REST](rest.md#how-the-router-reads-a-rest-reply), and
 classifies it by its code: for example `32` is `CHAIN_INVALID_SEQUENCE` (3012) and `13` is
-`CHAIN_INSUFFICIENT_FEE` (3013). None is retried or counts against the node. See
-[Writes](#writes).
+`CHAIN_INSUFFICIENT_FEE` (3013). None is retried or counts against the node. A reply that
+does not decode as a `BroadcastTxResponse` is a node error too. See [Writes](#writes).
 
 On Cosmos chains, three message rules run next: `account sequence mismatch` is
 `CHAIN_INVALID_SEQUENCE` (3012), `insufficient fee` is `CHAIN_INSUFFICIENT_FEE` (3013),
@@ -118,7 +132,7 @@ against the node. So a `NOT_FOUND` that says `account not found` is not retried.
 On Sui, two statuses in a reply to `sui.rpc.v2.TransactionExecutionService/ExecuteTransaction`
 are read by Sui's own rules. `FAILED_PRECONDITION` is `CHAIN_DOUBLE_SPEND` (3015), which
 does not count against the node. `RESOURCE_EXHAUSTED` is `NODE_RATE_LIMITED` (2005), even
-without a retry delay.
+without a retry delay. What reaches you for either is in [Writes](#writes).
 
 The general rules follow, and the first match decides. *Counts against the node* means
 the reply is evidence that the node is broken: the node is marked unhealthy and its
@@ -135,6 +149,8 @@ consecutive-failure count goes up (see [`--bench-after`](../reference/cli.md)).
 | `UNAVAILABLE` (14), sent by the node | `NODE_SERVICE_UNAVAILABLE` (2006) | Yes | Yes |
 | A message with `unimplemented`, `not implemented` or `service not found` | `NODE_UNIMPLEMENTED` (2008) | Yes | No |
 | A reply that was not gRPC, for example a gateway's HTTP error page, with an HTTP status | The same code as the HTTP rows on [JSON-RPC](jsonrpc.md#how-the-router-reads-a-json-rpc-reply), for example `500` is `NODE_INTERNAL_ERROR` (2003) | As on JSON-RPC | As on JSON-RPC |
+| `UNKNOWN` (2) or `INTERNAL` (13) saying the node's transaction index is switched off, for example `transaction indexing is disabled` | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
+| `UNKNOWN` (2) or `INTERNAL` (13) saying the node holds no validator set for the height, `could not find validator set for height #<height>` | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
 | `INTERNAL` (13) saying the node could not decode the request, for example `grpc: failed to unmarshal the received message` | `USER_INVALID_REQUEST` (4002) | No | No |
 | `INTERNAL` (13), `DATA_LOSS` (15) | `NODE_INTERNAL_ERROR` (2003) | Yes | Yes |
 | `DEADLINE_EXCEEDED` (4), sent by the node before the router's deadline | `NODE_GATEWAY_TIMEOUT` (2014) | Yes | Yes |
@@ -182,19 +198,50 @@ A write is a method the chain's spec puts in the write category. On Cosmos Hub t
 every interface (see [Writes on every interface](index.md#writes-on-every-interface)).
 
 - The first reply that accepts the write answers you. A `BroadcastTx` reply that refuses
-  the transaction is a node error, not an acceptance.
-- If no node accepted the write and one of them may have received it, you get `UNKNOWN`
-  with a message that contains `transaction status unclear`.
+  the transaction is a node error, not an acceptance. Code `19` in codespace `sdk` (the
+  transaction is already in the mempool) counts as an acceptance: the router waits for a
+  node that answers code `0`, and when none does, a code-19 reply answers you.
+- If no node accepted the write and one of them may have received it, you get `UNKNOWN`.
+  On Cosmos `BroadcastTx`, Sui's `ExecuteTransaction` and Concordium's
+  `concordium.v2.Queries/SendBlockItem`, the message starts with
+  `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast`, and names
+  the hash to look up when the router can compute it. On any other write, the message
+  contains `transaction status unclear`.
 - A node error that arrives after another node accepted the write does not count against
   that node.
+
+On `BroadcastTx`, `ExecuteTransaction` and `SendBlockItem`, the router reads every node's
+reply for whether the transaction may have run:
+
+- A `BroadcastTx` refusal with code `5` in codespace `sdk` (insufficient funds) shows it
+  did not run. Any other refusal code may not be final.
+- On `BroadcastTx` and `SendBlockItem`, a node's `PERMISSION_DENIED`, `UNAUTHENTICATED`,
+  or `RESOURCE_EXHAUSTED` for a request larger than the node accepts, shows it did not
+  run. On Sui, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `UNIMPLEMENTED`, an
+  `INVALID_ARGUMENT` from the request's own checks, and an `INTERNAL` saying the node
+  could not decode the request show it did not run.
+- Any other node status means it may have run, a rate limit included. On Sui that
+  includes `FAILED_PRECONDITION` and every `RESOURCE_EXHAUSTED`.
+
+When no node accepted the write and one reply means it may have run, you get the
+`UNKNOWN` reply above, not a node's status. A node's `INVALID_ARGUMENT` to `BroadcastTx`
+or `SendBlockItem` reaches you as the node sent it, unless another reply means the write
+may have run.
+
+The reply to these three writes carries
+[`router-write-outcome`](../api/directives.md#response-headers): `accepted`, `rejected`,
+`unknown` or `not_sent`. Beside it, `router-tx-hash` carries the transaction's hash when
+the router can compute it. On an error both come as trailers. A node's `INVALID_ARGUMENT`
+that reaches you as the node sent it carries neither.
 
 !!! note "A refused transaction arrives with status OK"
     A Cosmos node that refuses a transaction at its first check still replies `OK`, with
     a `tx_response.code` that is not `0`. The router reads that code and waits for the
     other nodes, so a node that accepts the transaction answers you. When every node
-    refuses it, you get one of the refusals unchanged, with status `OK`. Read
-    `tx_response.code` in the reply, and look the transaction hash up before you sign a
-    new one.
+    refuses it with code `5`, you get one of the refusals unchanged, with status `OK`.
+    With any other code, the refusal may not be final, and you get the `UNKNOWN` reply
+    above. Read `tx_response.code` in the reply, and look the transaction hash up before
+    you sign a new one.
 
 ## Streaming
 
@@ -242,16 +289,19 @@ When the router speaks for itself, you get one of these statuses.
 | `INVALID_ARGUMENT` (3), with one fixed sentence | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
 | `UNIMPLEMENTED` (12), `The router does not serve this method` | The chain's spec switches the method off |
 | `UNIMPLEMENTED` (12), `The router does not serve this gRPC call type: ...` | A call the router does not serve. See [Streaming](#streaming). |
+| `UNIMPLEMENTED` (12), `The request was not sent: no provider asked describes this method` | A JSON request, and every node the router asked says it does not describe the method. No node received it. |
+| `UNAVAILABLE` (14), `The request was not sent: no provider gave the router the definitions needed to build it` | A JSON request the router could not convert, because no node gave it the method's descriptor. No node received it. |
 | `UNAVAILABLE` (14), `no provider answered the request` | No node answered: none could be reached, or each connection broke before the node's status came back |
 | `DEADLINE_EXCEEDED` (4), message starting with `no provider answered within` | No node answered, and an attempt timed out |
-| `UNKNOWN` (2), message `Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}` | Any other failure, for example a request refused before any node is called (such as a header value gRPC cannot send), a write whose outcome is unclear, or a failed cross-validation. Any router headers, for example the cross-validation ones, come as trailers. |
+| `UNKNOWN` (2), message starting with `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast` | A `BroadcastTx`, `ExecuteTransaction` or `SendBlockItem` that no node accepted and that may have run. See [Writes](#writes). |
+| `UNKNOWN` (2), message `Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}` | Any other failure, for example a request refused before any node is called (such as a header value gRPC cannot send), another write whose outcome is unclear, or a failed cross-validation. Any router headers, for example the cross-validation ones, come as trailers. |
 | `INTERNAL` (13), `the router failed to handle the request` | The router failed while it handled the call. The details are in the router's log, under the request id. |
 | `UNAVAILABLE` (14), `unable to get method name` | The method name could not be read |
 | `UNAVAILABLE`, `INVALID_ARGUMENT`, `UNIMPLEMENTED` or `RESOURCE_EXHAUSTED` | A stream could not start, or the router gave up a stream. See [Streaming](#streaming). |
 | `CANCELED`, `DEADLINE_EXCEEDED` | You cancelled a stream, or its deadline passed |
 
-The `INVALID_ARGUMENT`, `UNIMPLEMENTED`, no-answer and `INTERNAL` replies, and a stream
-that could not start, carry the request id in the `router-guid` trailer. `Error_GUID`
+The `INVALID_ARGUMENT`, `UNIMPLEMENTED`, not-sent, no-answer and `INTERNAL` replies, and a
+stream that could not start, carry the request id in the `router-guid` trailer. `Error_GUID`
 matches the `Router-Guid` header.
 
 A node's error reaches you with its status code and message only. Its status details and

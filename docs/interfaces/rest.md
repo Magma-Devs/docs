@@ -55,6 +55,8 @@ node is marked unhealthy and its consecutive-failure count goes up (see
 | 500 with `unable to retrieve header and parent` (Substrate sidecar, unknown block) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
 | 500 with `decoding bech32 failed` (Cosmos, malformed address) | `USER_INVALID_PARAMS` (4003) | No | No |
+| 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (Cosmos, the node's transaction index is off) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
+| 500 with `could not find validator set for height #<N>` (Cosmos, the node does not hold that height's validator set) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
 | 507 with `error_code` `mempool_is_full` (Aptos, transaction submit) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
 | **404** | `NODE_DATA_NOT_HELD` (2017) | **Yes** | No |
 | **401, 402, 403, 407, 426, 451** | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
@@ -76,8 +78,10 @@ node is marked unhealthy and its consecutive-failure count goes up (see
 
 The codes are explained in [Error codes](../reference/error-codes.md).
 
-Every 5xx except Aptos's `mempool_is_full` also lowers the node's availability score,
-which the router ranks nodes by, even on a row where it does not count against the node.
+Every 5xx also lowers the node's availability score, which the router ranks nodes by,
+even on a row where it does not count against the node. Two replies are the exception: a
+500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
+above, and Aptos's `mempool_is_full`.
 The router follows a `301`, `302`, `303`, `307` or `308` that has a `Location` header, so
 such a redirect reaches the table only when the router does not follow it.
 
@@ -117,10 +121,11 @@ is expected to refuse a path the spec does not know. A plain 404 is still retrie
 
 ## When a 500 counts against the node
 
-Only a 500 whose body is JSON and matches one of the forms in the table above does not
-count against the node. Any other 500 is `NODE_INTERNAL_ERROR` and counts against the
-node. A broken node that answers 500 with an empty or HTML body is still taken out of
-rotation.
+A 500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
+in the table above or a Cosmos `account sequence mismatch`, is the node's answer. It does
+not count against the node and does not lower its availability score. Any other 500 is
+`NODE_INTERNAL_ERROR` and counts against the node. A broken node that answers 500 with an
+empty or HTML body is still taken out of rotation.
 
 ## Writes are not retried
 
@@ -146,7 +151,7 @@ A REST write reply carries no `Router-Write-Outcome` header.
 | Case | Status | Body |
 | --- | --- | --- |
 | A method the chain's spec does not declare | `501` | `{"code":12,"message":"Not Implemented","details":[]}`. On Aptos mainnet (`APT1`): `{"message":"not found","error_code":"web_framework_error","vm_error_code":null}` |
-| No node answered | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <cause>"}`, or `no answer from upstream within <timeout>` for a timeout |
+| No node answered | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <kind>"}`, where `<kind>` names the failure, such as `connection refused` or `DNS lookup failed`, and no address. Or `no answer from upstream within <timeout>` for a timeout |
 | A write that no node accepted and one of them may have run | `500` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"transaction status unclear: <reason>; ...\"}"}` |
 | [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the router does not have | `400` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"Selected provider is not configured\"}"}` |
 | Any other refusal or router failure | `500` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}` |
