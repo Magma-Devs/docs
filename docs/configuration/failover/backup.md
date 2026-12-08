@@ -153,6 +153,7 @@ The reply depends on whether any node answered:
 - **A node answered.** The caller gets that node's answer as is: its HTTP status, its body, and its `Content-Type`. The router adds nothing to the body. The request id is in the `Router-Guid` header.
 - **No node answered.** The router replies with its own error: `502` or `504`. The request id is in the `Router-Guid` header and also in the body, at `error.data.guid`.
 - **A write that no node served.** On JSON-RPC and Tendermint RPC, the reply can differ from a read's. See the write rows in the table.
+- **An EVM transaction send that a node already holds.** A node's `already known` answer counts as accepted, and the caller gets it instead of the other nodes' errors. See [A write a node holds is accepted](#a-write-a-node-holds-is-accepted).
 
 Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. A request that reached no node at all, such as `No pairings available.`, carries them too, but has no `Router-Provider-Address`, because no node was asked. Its request id is in the `Router-Guid` header and in the body.
 
@@ -160,13 +161,14 @@ These are JSON-RPC replies. REST, Tendermint RPC and GraphQL return the same sta
 
 | Situation | HTTP status | Body |
 |---|---|---|
-| every node answered with a node error inside HTTP 200 | `200` | the node's error, unchanged. `router-identified-node-error: true` |
+| every node answered with a node error inside HTTP 200 | `200` | the node's error, unchanged. `router-identified-node-error: true`. An `already known` answer to an EVM transaction send is the exception: see the next row |
+| a JSON-RPC EVM transaction send that a node answered `already known` inside HTTP 200, whatever the other nodes answered | `200` | that node's answer as is, with `Router-Write-Outcome: accepted` and `Router-Tx-Hash`, and no `router-identified-node-error`. It wins over a `nonce too low` that came back first, a `5xx`, a `429`, and a node that never answered |
 | every node answered with an HTTP error status, such as `500` or `503` | the node's status | the node's body as is, whether JSON, HTML or empty |
 | every node was rate-limited (`429`) | `429` | the node's body as is. The node's `Retry-After` is not forwarded |
 | some nodes were rate-limited and the others answered with an error status | the error status, or `429` when the others answered `401`, `402` or `403` | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503`. A rate limit beats a refusal of the router's key: one `429` next to a `403` is the `429` |
 | every node refused or dropped the connection | `502` | `no answer from upstream: <cause>` |
 | no node answered before the budget ended | `504` | `no answer from upstream within <budget>` |
-| a JSON-RPC or Tendermint RPC write that may have reached a node: a node was silent, the connection broke after the send, or the answer was a `5xx`, a `429` or not JSON-RPC at all | `200` | the router's error `-32096` (`OUTCOME_UNKNOWN`): `Status unknown - this transaction may have been broadcast. …`, with `Router-Write-Outcome: unknown` and, when the router can compute it, `Router-Tx-Hash`. Look the transaction up before you sign a new one |
+| a JSON-RPC or Tendermint RPC write that may have reached a node, and no node answered that it holds the transaction: a node was silent, the connection broke after the send, or the answer was a `5xx`, a `429` or not JSON-RPC at all | `200` | the router's error `-32096` (`OUTCOME_UNKNOWN`): `Status unknown - this transaction may have been broadcast. …`, with `Router-Write-Outcome: unknown` and, when the router can compute it, `Router-Tx-Hash`. Look the transaction up before you sign a new one |
 | a JSON-RPC or Tendermint RPC write that every node refused with `401`, `402` or `403` | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
 | a JSON-RPC or Tendermint RPC write that never left the router: no node could be selected, the pinned node cannot be asked, or every connection was refused | `200` | the router's error, for example `No provider answered - this transaction was not sent.`, with `Router-Write-Outcome: not_sent` |
 | a REST write that may have reached a node, with no clear answer (the node was silent, the connection broke after the send, or a gateway in front of the node answered `502` or `504`) | `500` | `transaction status unclear: …`. The write may already be on chain, so check before you resend it |
@@ -177,6 +179,28 @@ These are JSON-RPC replies. REST, Tendermint RPC and GraphQL return the same sta
 Before it gives up on blocked nodes, the router lends one switched-off URL to the request as a last chance: blocked primaries first, then blocked backups. So when everything is blocked, the caller usually gets that node's own answer or error rather than `No pairings available.`.
 
 **No header says that a backup served a reply.** `Router-Provider-Address` names the node, so to see a backup you have to know which names are backups. When the request was retried, the header lists every node asked, in order, and the node whose answer was returned is last. When no node answered, it lists the nodes asked. See [Observability](#observability).
+
+### A write a node holds is accepted
+
+A JSON-RPC `eth_sendRawTransaction`, or one of its variants such as `eth_sendRawTransactionSync`, goes to every node at once, like any write. It must be sent alone, not in a batch. It is accepted when a node shows that it holds the transaction:
+
+- **The node served it.** Its answer holds the transaction's hash, or a receipt for the sync variants.
+- **The node answered that it already has it,** inside HTTP 200: `already known` (geth, Erigon), `AlreadyKnown` (Nethermind) or `Known transaction` (Besu). The transaction may have reached that node through another node's copy of this write.
+
+An accepted write wins over every other answer. A `nonce too low` that came back first, a `5xx`, a `429`, a `403`, a timeout and a node that never answered all lose to it. The router still waits for every node, so when one node served the write, its answer is the one returned.
+
+The caller gets the accepting node's answer as is, with two headers:
+
+- `Router-Write-Outcome: accepted`;
+- `Router-Tx-Hash`: the keccak-256 hash of the signed bytes. The router does not compute the hash of a ZKsync EIP-712 transaction, so there the header carries the hash the node returned. When that node answered `already known` instead, there is no hash, and the header is left out.
+
+An `already known` answer comes back without `router-identified-node-error`, because the write did not fail.
+
+What is not accepted:
+
+- **`already known` under any other HTTP status.** It is read by its status, so the write's outcome is unknown.
+- **A write every node answered `nonce too low`.** It returns the node's answer as is, with no `Router-Write-Outcome`.
+- **`eth_sendTransaction`, a batch, and other chains' "already have it" answers.** They are handled as before.
 
 ## How failover works with other features
 
