@@ -24,6 +24,7 @@ In `smartrouter_multichain.yml`, Cosmos instead uses REST `3364`, Tendermint RPC
 | | |
 |---|---|
 | `chain-id` | `COSMOSHUB` |
+| Interfaces | [`rest`](../../interfaces/rest.md), [`grpc`](../../interfaces/grpc.md), [`tendermintrpc`](../../interfaces/tendermintrpc.md) |
 | Spec | [`specs/cosmoshub.json`](https://github.com/Magma-Devs/smart-router/blob/main/specs/cosmoshub.json) (imports `COSMOSSDK50` + `COSMOSWASM`, which pull in `COSMOSSDK` → `IBC` + `TENDERMINT`) |
 
 ## Supported method families
