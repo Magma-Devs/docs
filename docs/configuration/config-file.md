@@ -128,7 +128,7 @@ direct-rpc:
 | `timeout` | Extra time added to the attempt budget, e.g. `10s`. Defaults to `0`; not a separate per-URL deadline. |
 | `addons` | Add-ons and extensions this URL serves, e.g. `["archive", "debug"]`. A request for an add-on goes only to URLs that list it. The URL still takes ordinary requests unless `standalone-addons` is set. |
 | `standalone-addons` | `true` makes this URL serve only the add-ons in `addons`, and no ordinary traffic. Default `false`. See [A URL that serves only its add-ons](#standalone-addons-a-url-that-serves-only-its-add-ons). |
-| `methods` | Restrict this URL to a specific method list. When set, only those methods route here. |
+| `methods` | Restrict this URL to the listed methods. Only those methods route here, and each of them goes to the URLs that list it while one of them is in rotation. See [Restricting a URL to some methods](#methods-restricting-a-url-to-some-methods). |
 | `internal-path` | Path override when proxying through a gateway. |
 | `ip-forwarding` | Forward the client IP via `X-Forwarded-For` to the upstream. No effect on gRPC. |
 | `skip-verifications` | Skip chain-tracker startup checks for this URL, e.g. `["pruning", "tx-indexing"]`. |
@@ -181,6 +181,37 @@ from ordinary traffic, or a transaction-submit service your spec defines as an a
   extensions such as `archive`.
 - On a `ws(s)://` URL it decides which checks the URL must pass, not which
   subscriptions it gets. See [How `addons` apply](#how-addons-apply).
+
+### `methods` - restricting a URL to some methods
+
+```yaml
+    node-urls:
+      - url: "https://full-node.example.com"
+      - url: "https://call-node.example.com"
+        methods: ["eth_call", "eth_estimateGas"]
+```
+
+Routers before v1.7.2 send every method to any URL of the provider, whatever its list.
+
+Within one provider, the router routes by method like this:
+
+- A URL with a `methods` list takes only the methods it names.
+- A method that a URL names goes only to the URLs that name it and serve the request's `internal-path`, add-on and extensions (such as `archive`).
+- Every other method goes to the provider's URLs that have no list, other than its `ws(s)://` URLs.
+- While every URL that names a method is out of rotation (switched off after failures, or its latest block has stopped moving while the chain moves on), the method goes to a URL with no list, so the provider still answers it. A URL held off after a rate limit (`429`) keeps its methods.
+- A provider whose every URL on a path, other than its `ws(s)://` URLs, has a list gets no other method on that path, even with a `wss://` URL beside them, which carries only subscriptions. The router logs this when it loads the provider.
+
+Name each method as the chain spec names it. A method the spec does not define never matches a list. A JSON-RPC batch of two or more requests goes to a URL with no list.
+
+Across providers:
+
+- A provider with no URL for a request's method is not offered that request, as a provider without the request's add-on is not.
+- A [sticky session](sticky-sessions.md#a-method-the-sessions-node-has-no-url-for) whose provider has no URL for a request's method keeps its provider. That request is served by a provider with a URL for the method, picked for that request alone. This holds with and without `--shared-state`. Routers up to v1.7.6 [do otherwise](sticky-sessions.md#a-method-the-sessions-node-has-no-url-for).
+- `router-select-provider` naming a provider with no URL for the method is refused. With [`router-select-provider-allow-retry: true`](../api/directives.md#pin-to-a-specific-node), the request goes to the rest of the pool. Routers up to v1.7.6 refuse it even with that header.
+
+The router's own checks still reach every URL, whatever its list. When it loads a provider, and again at each epoch, it verifies each URL with its chain's checks (on Ethereum, `eth_chainId`, `eth_getCode` and `eth_getBlockByNumber`), and it reads each URL's chain head (`eth_blockNumber`) while it runs. A URL whose node answers only its listed methods fails that verification and is dropped. A URL with a `methods` list must also answer its chain's verification and head methods.
+
+WebSocket URLs and subscriptions do not read the list: a `wss://` URL with a list still receives subscriptions such as `eth_subscribe`.
 
 ### `accept-encoding` - compressed upstream replies
 
@@ -256,6 +287,16 @@ cross-validation:
 | `max-participants` / `agreement-threshold` / `min-groups` | Bounds. Each takes `{ floor, cap }`. A client header can raise the value up to the cap, but cannot go below the floor. |
 | `per-group-quorum` | Require each of `min-groups` groups to reach the threshold on its own (needs `min-groups > 1`). |
 | `forbid-caller-cv` | Disable cross-validation for this method, even if a client sends the headers. Cannot be combined with `enabled`. |
+
+!!! warning "Node URL `methods` lists narrow the providers a policy counts"
+    A request is cross-validated among the providers that can take its method on its add-on and
+    extensions. A provider whose node URLs' [`methods`](#methods-restricting-a-url-to-some-methods)
+    lists leave the method out is not one of them. A `max-participants` floor above the providers
+    left, or a `min-groups` above the groups they span, is refused with `insufficient-capacity` or
+    `insufficient-groups` before any node is asked. In the example above, `eth_getLogs` needs three
+    providers with a URL for it. Up to v1.7.6, a `max-participants` floor above them was not
+    refused: the providers left answered when they reached `agreement-threshold`. The startup log
+    warns about a policy that cannot be met.
 
 ## Secrets
 
