@@ -627,7 +627,7 @@ is the direct signal that an upstream is refusing you because of load.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_rate_limit_holdoffs_total` | Counter | `provider`, `event` | Hold-off registry events. `event` is the closed set `recorded` (a `429` held an endpoint off), `escalated` (the hold-off widened to the whole provider; counted once on the transition, not per refresh), `cleared` (an answer removed a standing penalty; not counted when there was nothing to clear). |
+| `smartrouter_rate_limit_holdoffs_total` | Counter | `provider`, `event` | Hold-off registry events. `event` is the closed set `recorded` (a `429` held an endpoint off, or its `Retry-After` extended a standing pause), `escalated` (the hold-off widened to the whole provider; counted once on the transition, not per refresh), `cleared` (an answer removed a standing penalty; not counted when there was nothing to clear), `suppressed` (a `429` that arrived while its endpoint was already held off, by its own hold-off or by its provider's escalation, such as the reply to a request already in flight. It adds no strike and does not restart or extend the pause. The one exception is a longer `Retry-After`: the endpoint stays held off at least that long (up to 1h), and when that outlasts the whole pause, the extension is also counted as `recorded`. 28 `429`s in one second count 1 `recorded` and 27 `suppressed`). |
 | `smartrouter_rate_limit_holdoff_seconds` | Histogram | `provider` | Applied hold-off duration per `recorded` event, in **seconds** (buckets `15, 30, 60, 120, 300, 600, 1800, 3600`, not the shared millisecond latency buckets). Shows how long upstreams' `Retry-After` values are compared with the exponential default. |
 
 `provider` is the configured provider name on the relay, probe, and re-verification
@@ -640,6 +640,10 @@ Prometheus series.
 # how long upstreams are telling us to wait (p90), per provider
 histogram_quantile(0.9,
   sum by (provider, le) (rate(smartrouter_rate_limit_holdoff_seconds_bucket[1h])))
+
+# 429s an upstream sent while already held off, per hold-off it caused or extended (how far over its limit the traffic is)
+sum by (provider) (increase(smartrouter_rate_limit_holdoffs_total{event="suppressed"}[1h]))
+  / sum by (provider) (increase(smartrouter_rate_limit_holdoffs_total{event="recorded"}[1h]))
 ```
 
 #### Consistency

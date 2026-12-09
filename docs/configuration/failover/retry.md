@@ -61,7 +61,7 @@ Three startup flags control batch handling:
 | Flag | Default | Effect |
 |---|---|---|
 | `--disable-batch-request-retry` | `true` | Batches get no retry or failover. Set it to `false` to retry batches like single requests. Only do this if your clients never put writes in a batch. |
-| `--batch-node-error-on-any` | `false` | Decides when a batch response counts as a node error. By default, a batch is an error only if **no** sub-request succeeded, so one success hides failed sub-requests. Set it to `true` to count a batch as an error if **any** sub-request failed. |
+| `--batch-node-error-on-any` | `false` | Decides when a batch response counts as a node error. By default, a batch is an error only if **no** sub-request succeeded, so one success hides failed sub-requests. Set it to `true` to count a batch as an error if **any** sub-request failed. Either way, a batch with a failed sub-request carries `router-identified-node-error: true` and is never cached. |
 | `--max-batch-request-size` | `0` (unlimited) | Largest batch accepted. A larger batch is rejected before it reaches a node, with [`PROTOCOL_BATCH_SIZE_EXCEEDED`](../../reference/error-codes.md) (`1022`). |
 
 With the default `--disable-batch-request-retry true`, `--batch-node-error-on-any` does not change whether a batch is retried. It still decides whether the batch response counts as a node error.
@@ -89,6 +89,11 @@ skips it for the rest of this relay, and for later relays, until the hold-off ex
   (capped at 1h). Otherwise it starts at 30s and doubles on each consecutive `429` from
   the same URL, capped at 30m. Up to 20% jitter is added so a fleet held off by the same
   vendor does not come back in one burst.
+- **A burst counts once.** A `429` that arrives while the node or its whole provider is
+  already held off, such as the reply to a request that was already in flight, adds no
+  strike and does not restart or extend the hold-off. Only a longer `Retry-After` moves
+  it: the node stays held off at least that long. Such a `429` is counted as `suppressed`
+  (see [Observability](#observability)).
 - **Account-wide caps.** When two different URLs of the same provider are held off at
   once, the whole provider is held off on every chain. A vendor cap is usually
   per-account, and per-URL hold-offs alone would keep overloading the account through
@@ -114,7 +119,7 @@ The `router-select-provider` header is strict by default: the selected node's an
 | `smartrouter_retries_total` | retry attempts triggered (beyond the first try) |
 | `smartrouter_retries_success_total` / `smartrouter_retries_failed_total` | retried requests that succeeded / failed |
 | `smartrouter_retry_attempts` | histogram of attempts per retried request (buckets 1…10) |
-| `smartrouter_rate_limit_holdoffs_total` | hold-off events by `provider` and `event` (`recorded` / `escalated` / `cleared`). This is the signal that an upstream is rate-limiting you |
+| `smartrouter_rate_limit_holdoffs_total` | hold-off events by `provider` and `event` (`recorded` / `escalated` / `cleared` / `suppressed`). This is the signal that an upstream is rate-limiting you |
 | `smartrouter_rate_limit_holdoff_seconds` | histogram of applied hold-off durations, per `provider` |
 | Tracing | each retry attempt is a span; use the trace ID in the response headers to correlate them |
 
