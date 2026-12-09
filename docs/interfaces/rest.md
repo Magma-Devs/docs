@@ -1,0 +1,209 @@
+---
+title: "REST"
+description: "How Smart Router serves REST: how it forwards a request, which node statuses it retries, which count against the node, and what the caller gets."
+---
+
+# REST
+
+A REST listener sends each HTTP request to a node that serves the chain's REST API and
+returns the node's status and body unchanged. This page lists how the router reads every
+HTTP status: which ones it retries on another node, which count against the node, and
+which go back to the caller.
+
+## How the router serves a REST request
+
+| What comes in | What the router does |
+| --- | --- |
+| A method the chain's spec declares for REST, on any path, for example `GET /cosmos/base/tendermint/v1beta1/blocks/latest`. Cosmos and Aptos declare `GET` and `POST`. | Sends the same method, path and query string to a node. A `POST`, `PUT` or `PATCH` sends its body too. Any other method sends no body. A path the spec does not list is sent too. |
+| A write: a request the chain's spec marks as a write, for example `POST /cosmos/tx/v1beta1/txs` | Sends it to several nodes at once (see [Writes on every interface](index.md#writes-on-every-interface)). The first node that accepts it answers the caller. |
+| A method the spec does not declare, for example `PUT` on Cosmos | Not sent. The router answers `501` itself (see [Replies the router writes](#replies-the-router-writes)). |
+| `OPTIONS`, `DELETE`, or a `GET` on the health check path (`/router/health` by default) | Not sent. The router answers itself: `204` with no body to `OPTIONS` (the CORS preflight) and to `DELETE`, and the router's health to the health check path. |
+| A WebSocket upgrade | Not served. A REST listener has no WebSocket route, so the request goes to a node as a plain `GET`. A REST chain has no subscriptions. |
+
+You set the interface per listener with `api-interface: "rest"` in the
+[config file](../configuration/config-file.md).
+
+## How the router reads a REST reply
+
+A REST node has no error object, so the router reads the HTTP status: **every status
+outside 2xx is a node error**. The body still reaches the caller unchanged, except that
+the router removes secrets, such as an API key, from a node's error reply.
+
+A 2xx reply is a node error in these cases:
+
+- A write whose body is a Cosmos `tx_response` with a `code` that is not `0`. The router
+  takes the error message from `tx_response.raw_log`, with the `code` and `codespace`
+  when the node refused the transaction before it ran. On a read, a `tx_response` is the
+  answer whatever its `code`.
+- A write answered with an HTML page, such as a CDN or WAF page in front of the node.
+- On java-tron's HTTP API (paths under `/wallet/`, `/walletsolidity/` and `/walletpbft/`):
+  a body whose only member is `Error`, and a broadcast the node refused.
+
+The rules run from specific to general. A body that names what went wrong is matched
+first, whatever the status. The status alone is the fallback. A row that names a node
+software, such as the Cosmos gateway or the Substrate sidecar, is read on the chains that
+run it. *Counts against the node* means the reply is evidence that the node is broken: the
+node is marked unhealthy and its consecutive-failure count goes up (see
+[`--bench-after`](../reference/cli.md#retry-timeout-failover)).
+
+| Reply | Code | Retried on another node? | Counts against the node? |
+| --- | --- | --- | --- |
+| Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
+| Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
+| Body says the block is beyond the node's head: `Specified block number is larger than the current largest block` (Substrate sidecar), `requested block height is bigger then the chain length` (Cosmos), or a 400 with `unknown block` (EOS) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 500 with `is not available, lowest height` (Cosmos, pruned height) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
+| 500 with `unable to retrieve header and parent` (Substrate sidecar, unknown block) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
+| 500 with `decoding bech32 failed` (Cosmos, malformed address) | `USER_INVALID_PARAMS` (4003) | No | No |
+| 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (Cosmos, the node's transaction index is off) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
+| 500 with `could not find validator set for height #<N>` (Cosmos, the node does not hold that height's validator set) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
+| 507 with `error_code` `mempool_is_full` (Aptos, transaction submit) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
+| **404** | `NODE_DATA_NOT_HELD` (2017) | **Yes** | No |
+| **401, 402, 403, 407, 426, 451** | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
+| 405 | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
+| 501 | `NODE_UNIMPLEMENTED` (2008) | Yes | No |
+| 410 | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
+| 429 | `NODE_RATE_LIMITED` (2005) | Yes, and the node is held off | No |
+| 408, 503 | `NODE_SERVICE_UNAVAILABLE` (2006) | Yes | Yes |
+| 500, any other body | `NODE_INTERNAL_ERROR` (2003) | Yes | Yes |
+| 502 | `NODE_BAD_GATEWAY` (2015) | Yes | Yes |
+| 504, 522, 524 | `NODE_GATEWAY_TIMEOUT` (2014) | Yes | Yes |
+| 520, 521, 523, 525, 526, 527, 530 | `NODE_SERVER_ERROR` (2004) | Yes | Yes |
+| Any other 5xx (505 to 511, 528, 529, 531 to 599) | `NODE_UNLISTED_SERVER_ERROR` (2022) | Yes | Yes |
+| 409 | `CHAIN_TX_ALREADY_KNOWN` (3007) | No | No |
+| 400, 406, 411, 412, 414, 415, 416, 417, 428, 431 | `USER_INVALID_REQUEST` (4002) | No | No |
+| 422 | `USER_INVALID_PARAMS` (4003) | No | No |
+| 413 | `USER_REQUEST_TOO_LARGE` (4006) | No | No |
+| Any other status, including 3xx | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
+
+The codes are explained in [Error codes](../reference/error-codes.md).
+
+Every 5xx also lowers the node's availability score, which the router ranks nodes by,
+even on a row where it does not count against the node. Two replies are the exception: a
+500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
+above, and Aptos's `mempool_is_full`.
+The router follows a `301`, `302`, `303`, `307` or `308` that has a `Location` header, so
+such a redirect reaches the table only when the router does not follow it.
+
+## Statuses the router retries on another node
+
+### A 404 is retried
+
+A plain 404 means "not here": the node does not hold the data, has not seen it yet, or a
+gateway in front of it does not route the path. Another node may answer, so the router
+tries one. The node that answered 404 is not scored. The reply then carries a
+`Router-Retries` header that counts the extra attempt (see
+[Response headers](../api/directives.md#response-headers)).
+
+A 404 whose body names a missing endpoint, route or path is a route refusal,
+`NODE_ENDPOINT_NOT_FOUND`. It is also retried on another node, and the node that refused
+is not scored.
+
+### A 401, 402, 403, 407, 426 or 451 is retried
+
+These statuses are the endpoint refusing the router itself: its credentials, its plan or
+quota, a WAF or IP rule, a proxy that wants credentials, a protocol it will not speak, or
+a region it will not serve. Each provider has its own credentials and rules, so another
+provider can serve the same request. The router tries one and does not count the refusal
+against the node.
+
+### A 429 is retried, and the node is held off
+
+A 429 is `NODE_RATE_LIMITED`. The router tries another node and holds the rate-limited
+node off. The node is busy, not broken, so it is not marked unhealthy.
+
+### A refusal on a path the spec does not list is not retried
+
+The router sends a path the chain's spec does not list to a node too. If that node
+refuses it with `NODE_ENDPOINT_NOT_FOUND`, `NODE_METHOD_NOT_ALLOWED`, `NODE_UNIMPLEMENTED`
+or `NODE_ACCESS_DENIED`, the caller gets that reply and no other node is asked: every node
+is expected to refuse a path the spec does not know. A plain 404 is still retried.
+
+## When a 500 counts against the node
+
+A 500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
+in the table above or a Cosmos `account sequence mismatch`, is the node's answer. It does
+not count against the node and does not lower its availability score. Any other 500 is
+`NODE_INTERNAL_ERROR` and counts against the node. A broken node that answers 500 with an
+empty or HTML body is still taken out of rotation.
+
+## Writes are not retried
+
+The retries on this page are for reads. A write goes to several nodes at once and is never
+sent again, not even when every node it went to was rate limited: a gateway can answer
+429 after it passed the write on. The first node that accepts the write answers the
+caller, whatever the other nodes replied. `Router-Retries` is always `0` for a write, so
+the header is absent.
+
+When no node accepts the write:
+
+- If a node may have run it, the router answers `500` itself, with
+  `transaction status unclear` in the message. A node may have run it when it did not
+  answer in time, when its connection broke after the write went out, or when it answered
+  `502`, `504`, `522`, `524` or a 5xx in the `NODE_UNLISTED_SERVER_ERROR` row. Check the
+  chain before you send the transaction again.
+- Otherwise the caller gets one node's reply as it came.
+
+A REST write reply carries no `Router-Write-Outcome` header.
+
+## Replies the router writes
+
+| Case | Status | Body |
+| --- | --- | --- |
+| A method the chain's spec does not declare | `501` | `{"code":12,"message":"Not Implemented","details":[]}`. On Aptos mainnet (`APT1`): `{"message":"not found","error_code":"web_framework_error","vm_error_code":null}` |
+| No node answered | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <kind>"}`, where `<kind>` names the failure, such as `connection refused` or `DNS lookup failed`, and no address. Or `no answer from upstream within <timeout>` for a timeout |
+| A write that no node accepted and one of them may have run | `500` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"transaction status unclear: <reason>; ...\"}"}` |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the router does not have | `400` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"Selected provider is not configured\"}"}` |
+| Any other refusal or router failure | `500` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}` |
+
+`Error_GUID` matches the `Router-Guid` header.
+
+## Example requests and replies
+
+The router listens on `3360` in these examples. Bodies are shortened with `...`.
+
+**A read.** The node's status and body reach the caller unchanged.
+
+```bash
+curl -i http://127.0.0.1:3360/cosmos/base/tendermint/v1beta1/blocks/latest
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"block_id": {...}, "block": {...}}
+```
+
+**A 404 that was retried.** The first node did not hold the transaction, so the router
+tried a second node. Neither node held it, so the caller gets a 404, and
+`Router-Retries: 1` counts the extra attempt.
+
+```bash
+curl -i http://127.0.0.1:3360/cosmos/tx/v1beta1/txs/<hash>
+```
+
+```http
+HTTP/1.1 404 Not Found
+Router-Retries: 1
+
+{...}
+```
+
+**A write.** The router sends it to every eligible node at once and returns the reply of
+the first node that accepts it. `router-fast-tx-participants` names the nodes it went
+to. There is no `Router-Retries` header.
+
+```bash
+curl -i -X POST http://127.0.0.1:3360/cosmos/tx/v1beta1/txs \
+  -H 'Content-Type: application/json' \
+  -d '{"tx_bytes": "...", "mode": "BROADCAST_MODE_SYNC"}'
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json
+router-fast-tx-participants: [node-a node-b]
+
+{"tx_response": {"code": 0, "txhash": "...", ...}}
+```
