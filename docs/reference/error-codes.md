@@ -24,8 +24,11 @@ to rotate to another node.
     [`smartrouter_errors_total`](metrics.md#classified-errors-smartrouter_errors_)
     metric. Use this page to read those logs and metrics. The router writes a reply
     itself only in a few cases: a request it refuses, a write whose outcome is unknown,
-    and a request no node answered. On JSON-RPC and Tendermint RPC, over `POST` or
-    WebSocket, the reply to a read no node answered carries the code as `router_error_code` and
+    and a request no node answered. Such a reply names the router's own error, such as
+    `REQUEST_REFUSED` or `NO_PROVIDER_ANSWER`, in `error.data.router_error` on JSON-RPC and
+    Tendermint RPC: those names are not the codes on this page, which the router's log line
+    carries under the same request id. Routers up to v1.8.0 put the code in the reply to a
+    JSON-RPC or Tendermint RPC read no node answered, as `router_error_code` and
     `router_error_name`. These pages list the replies the router writes:
     [JSON-RPC](../interfaces/jsonrpc.md#replies-the-router-writes),
     [REST](../interfaces/rest.md#replies-the-router-writes),

@@ -18,11 +18,12 @@ writes itself.
 | `POST` on any path, with a JSON-RPC body | Sends the body to a node byte for byte, so the node sees your own `id`. The request goes to the node's URL from the config file, whatever path you used. The exception is a chain whose spec defines paths of its own (internal paths): a path the spec names goes to a node URL that serves that path. |
 | A batch (a JSON array) | Sends the whole array to one node. See [Batches](#batches). |
 | A method the chain's spec marks as a write | Sends it to several nodes at once. See [Writes](#writes). |
-| A method the chain's spec does not list, or a request with no `method` | Sends it to a node anyway. If that node refuses it as unknown, the refusal is the answer and no other node is asked. |
+| A method the chain's spec does not list | Sends it to a node anyway, on the path you used. If that node refuses it as unknown, the refusal is the answer and no other node is asked. The exception is a chain whose spec serves several internal paths and no root, such as Avalanche: there, a method the spec does not list, sent on none of those paths, is refused (see [Requests the router answers itself](#requests-the-router-answers-itself)). |
+| A request with no `method` | Refused with `400`. It is not sent to a node. |
 | A `GET` with a WebSocket upgrade, on any path | Opens a WebSocket. Requests on it are served like a `POST`, and subscriptions work. See [Subscriptions](#subscriptions). |
-| A `GET` without an upgrade | `405` with `Allow: POST`. On `/ws` and `/websocket` the answer is `426 Upgrade Required`. On the health path (default `/router/health`) it is the health answer. |
+| A `GET` without an upgrade | `405` with `Allow: POST` and the router's error, on `/ws` and `/websocket` too. On the health path (default `/router/health`) it is the health answer. |
 | `OPTIONS` | `204`, the CORS preflight answer. No node is called. |
-| `DELETE`, `PUT`, `PATCH` | `405` with `Allow: POST`, on any path. No node is called. |
+| `HEAD`, `DELETE`, `PUT`, `PATCH`, or any other method but `POST` and `OPTIONS` | `405` with `Allow: POST` and the router's error, on any path. No node is called. |
 
 You set the interface per listener with `api-interface: "jsonrpc"` in the
 [config file](../configuration/config-file.md). A chain whose spec has subscriptions,
@@ -31,22 +32,44 @@ one is still served over HTTP, without subscriptions.
 
 ## Requests the router answers itself
 
-The router answers these without calling a node. In some of them the `id` is fixed
-instead of copied from your request.
+The router answers these without calling a node. Each reply is the router's own error
+object (see [Replies the router writes](#replies-the-router-writes)): code `-32090`
+(`REQUEST_REFUSED`) and one sentence, except where the table names another code. A single
+request keeps your `id`. A batch, a body that is not JSON and a request with no `id` get
+`id: null`.
 
-| Request | Status | Reply |
+| Request | Status | Sentence |
 | --- | --- | --- |
-| The body is not valid JSON | `200` | `-32700` `Parse error`, `id: -1` |
-| JSON that is not a JSON-RPC request, for example a `method` that is not a string | `500` | `-32000` with the reason |
-| The chain's spec has no API set for the request | `200` | `-32601` `Method not found`, `id: 1` |
-| A method the spec disables, or one that only a disabled API collection lists, its own or an imported one | `500` | `-32000`, with a message that starts with `api is disabled` |
-| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node this router does not have | `400` | `-32000`, `Selected provider is not configured` |
-| A batch larger than `--max-batch-request-size` (default: no limit) | `429` | Code `429`, `Batch request size exceeded`, `id: 1` |
-| An empty batch, or a batch element whose `params` is not an array or an object | `500` | `-32000` with the reason |
-| XRP Ledger: `submit` or `submit_multisigned` inside a batch | `400` | `-32600` `Invalid Request`, asking you to send it as a single request |
+| The body is not valid JSON | `400` | Code `-32700` (`router_error` still `REQUEST_REFUSED`): `Parse error: the request body is not valid JSON.` |
+| JSON that is not a request object or a batch of them, such as a number, a string or an array of numbers | `400` | `The request body is not a JSON-RPC request object or a batch of them.` |
+| An empty batch, `[]` | `400` | `The batch is empty.` |
+| A request with no `method`, or a batch with such a member (a `null` member included) | `400` | `Every request must name a method.` |
+| A batch larger than `--max-batch-request-size` (default: no limit) | `400` | `The batch holds more requests than the <limit> the router accepts in one batch: split it.` |
+| A batch whose requests need different add-ons | `400` | `The batch holds requests that need different add-ons: send them in separate requests.` |
+| XRP Ledger: `submit` or `submit_multisigned` inside a batch | `400` | `This chain does not accept that request inside a batch: send it as a single request.` |
+| A method the spec disables, or one that only a disabled API collection lists, its own or an imported one | `400` | `This API is disabled on this router.` |
+| A method the spec does not list, sent on none of the paths of a spec that serves several internal paths and no root, such as Avalanche | `400` | `This path is not served: send the request to one of <paths>.` A spec with one internal path and no root, such as Avalanche's P-chain, sends the request to that path instead. |
+| A chain whose spec serves no API set, for example a disabled spec | `400` | `This router serves no JSON-RPC request for this chain.` |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node this router does not have | `400` | `Selected provider is not configured.` |
+| Only one of the two cross-validation headers, or a value the router cannot use | `400` | `The cross-validation headers cannot be used: …`, naming the rule |
+| A body over the router's size limit, or a header block over its read buffer | `400` | `The request body is larger than the <limit> bytes the router accepts.` or `The request headers are larger than the router accepts.` |
+| `GET` or `HEAD` without a WebSocket upgrade | `405`, `Allow: POST` | `This endpoint does not serve HTTP GET without a WebSocket upgrade: send JSON-RPC requests with HTTP POST.` On `/ws` and `/websocket`: `This path serves only WebSocket upgrades: an HTTP GET with Upgrade: websocket.` |
+| Any other method but `POST` and `OPTIONS` | `405`, `Allow: POST` | `This endpoint does not serve HTTP <method>.` On `/favicon.ico`, any method but `GET` and `HEAD` gets this with `Allow: GET, HEAD`. |
 | A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, that no write in it needs | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
 
-The full shape of these replies is under [Replies the router writes](#replies-the-router-writes).
+When the router can read that a refused request is a write, or a batch that holds one, the
+reply also says it was not sent: `error.data.write_outcome` is `not_sent`, with
+`error.data.tx_hash` when the router can compute the hash, and `Router-Write-Outcome` lists
+one value for each request, in your order: `not_sent` for a write and `-` for a read (after
+100 values, `see-log`). A refusal that holds no write carries neither.
+
+!!! note "Up to v1.8.0"
+    Routers up to v1.8.0 answer a body that is not JSON with `200`, `-32700` and `id: -1`, a
+    request the spec has no API set for with `200`, `-32601` and `id: 1`, a batch over the size
+    limit with `429` and code `429`, the XRP Ledger batch with `-32600`, and the other refusals
+    with `-32000` and a status of `400` or `500`. They send a request with no `method` to a
+    node, and answer `GET` on `/ws` and `/websocket` with `426` and the other `405`s with plain
+    text.
 
 ## How the router reads a JSON-RPC reply
 
@@ -181,7 +204,12 @@ interface (see [Writes on every interface](index.md#writes-on-every-interface)).
 - If no copy of the write left the router, you get a `200` with `-32093`
   (`NO_PROVIDER_ANSWER`), `-32092` (`NO_PROVIDERS`), `-32091` (`PROVIDER_UNAVAILABLE`)
   or `-32090` (`REQUEST_REFUSED`, see [Batches](#batches)), and a message that ends with
-  `this transaction was not sent.`
+  `this transaction was not sent.` A [`router-providers-block`](../api/directives.md#steer-node-selection)
+  that excludes every node the write could go to is one of these: `-32091`.
+- If the router refused the write for what the request says, before any node was asked,
+  you get that refusal's `400` (see
+  [Requests the router answers itself](#requests-the-router-answers-itself)), with
+  `write_outcome: not_sent` and `Router-Write-Outcome: not_sent`.
 - Otherwise, when no node accepted the write, you get a node's own reply as it came, for
   example `nonce too low` or `insufficient funds`.
 - The router's own replies above carry `Router-Write-Outcome` (`unknown` or `not_sent`).
@@ -236,27 +264,67 @@ served like a `POST`.
 
 ## Replies the router writes
 
+When the router answers a request itself, rather than passing a node's answer on, the
+body is a JSON-RPC error object with the router's own code:
+
+```json
+{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32093,"message":"No provider answered this request.","data":{"router_error":"NO_PROVIDER_ANSWER","guid":"<guid>"}}}
+```
+
+- `error.code` is the router's code, from `-32090` to `-32096`. The one JSON-RPC code the
+  router keeps is `-32700`, for a body that is not JSON. The router never answers with
+  `-32000`, which is a node's code.
+- `error.data.router_error` names the router error, and `error.data.guid` is the request
+  id. Every reply the router writes carries the same id in the `Router-Guid` header.
+- `error.message` is one sentence. It names no node, address or connection error. The
+  router's log line carries the cause under the same request id.
+
+| Code | `router_error` | Status | When |
+| --- | --- | --- | --- |
+| `-32090` | `REQUEST_REFUSED` | `400` or `405` | The router refused the request before calling a node. See [Requests the router answers itself](#requests-the-router-answers-itself). |
+| `-32091` | `PROVIDER_UNAVAILABLE` | `500` | The pinned node cannot be asked (`The selected provider cannot be asked.`), or the request's [`router-providers-block`](../api/directives.md#steer-node-selection) excludes every node it could go to (`No provider this request could be sent to can be asked.`). |
+| `-32092` | `NO_PROVIDERS` | `503` | No node can serve the request: none is left in the pool, every node is switched off or too far behind, or no node declares the add-on it needs (`No provider can serve this request.`). Also when too few nodes can serve it to [cross-validate](../configuration/failover/cross-validation.md) it. |
+| `-32093` | `NO_PROVIDER_ANSWER` | `502` | Every node asked refused or dropped the connection, or no node gave an answer the router could pass back (`No provider answered this request.`). Also when the nodes ran out after one was asked. |
+| `-32093` | `NO_PROVIDER_ANSWER` | `504` | No node answered in time (`No provider answered this request within <timeout>.`). |
+| `-32093` | `NO_PROVIDER_ANSWER` | `429` | Every node asked was rate limiting, and none sent an answer to pass on (`Every provider asked is rate-limiting requests: try again later.`). |
+| `-32093` | `NO_PROVIDER_ANSWER` | the request's status, `500` when it has none | Cross-validation: the nodes did not agree (`The providers did not agree on an answer.`), or too few answered. |
+| `-32094` | `ROUTER_FAULT` | `500` | The router failed in a way it did not expect (`The router could not complete this request.`). |
+| `-32096` | `OUTCOME_UNKNOWN` | `200` | A write that no node accepted and that may have run. See below. |
+
+`-32095` (`CLIENT_RATE_LIMITED`) is reserved and not sent.
+
+A batch the router sent and no node answered gets an array with one error for each request
+in it that has an `id`, under that `id`. A batch the router refused as a whole gets one
+error, under `id: null`.
+
+Writes get their own replies:
+
 | Case | Status | Body |
 | --- | --- | --- |
-| The body is not valid JSON | `200` | `{"jsonrpc":"2.0","id":-1,"error":{"code":-32700,"message":"Parse error","data":"Failed to parse the request body as JSON"}}` |
-| The spec has no API set for the request | `200` | `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found","data":""}}` |
-| A batch over the size limit | `429` | `{"jsonrpc":"2.0","id":1,"error":{"code":429,"message":"Batch request size exceeded","data":""}}` |
-| No node answered a read | `502`, or `504` for a timeout | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"no answer from upstream: <kind of failure>","data":{"guid":"<guid>","router_error_code":<code>,"router_error_name":"<name>"}}}`. The kind of failure is a short phrase such as `connection refused`, `connection reset` or `DNS lookup failed`, and names no address. For a timeout the message is `no answer from upstream within <timeout>`. |
 | No node accepted a write, and one may have received it | `200` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32096,"message":"Status unknown - this transaction may have been broadcast. Look up <hash> before signing anything new.","data":{"router_error":"OUTCOME_UNKNOWN","write_outcome":"unknown","tx_hash":"<hash>","guid":"<guid>"}}}`. Without a hash, `tx_hash` is left out and the message tells you to look the transaction up by the hash of your signed bytes. |
 | No copy of a write left the router | `200` | The same shape, with code `-32093`, `-32092`, `-32091` or `-32090`, `router_error` `NO_PROVIDER_ANSWER`, `NO_PROVIDERS`, `PROVIDER_UNAVAILABLE` or `REQUEST_REFUSED`, `write_outcome` `not_sent`, and a message that ends with `this transaction was not sent.` |
-| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node this router does not have | `400` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"Selected provider is not configured","data":{"guid":"<guid>","error":"Selected provider is not configured"}}}`. On a write it also carries `Router-Write-Outcome: not_sent`. |
-| Any other refusal or router failure | `500` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"<reason>","data":{"guid":"<guid>","error":"<reason>"}}}`. A URL or IP address in `<reason>` reads `[address]`. |
-| Over the WebSocket: a message over the rate limit | - | Code `429`, `Too Many Requests`, with your `id` |
-| Over the WebSocket: unsubscribing an id that is not yours | - | `-32603` `Internal error`, data `subscription not found`, with your `id` |
-| Over the WebSocket: a subscribe or unsubscribe that failed | - | `{"Error_Received":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<sentence>\"}"}`. This one is not shaped like JSON-RPC. The sentence is `could not start subscription` or `upstream unsubscribe failed`. When the router refused the request itself, for example over a limit, the reason is in the sentence too. |
-| Over the WebSocket: any other failed request | - | The reply the same request gets over `POST`, without its status and headers: a node's JSON-RPC reply as it came, or the router's JSON-RPC error with your `id` and the `guid` in `error.data` |
+| The router refused a write before any node was asked | `400` | `REQUEST_REFUSED`, with `write_outcome` `not_sent` and, when the router can compute it, `tx_hash` in `error.data` |
 
-`guid` matches the `Router-Guid` header. `router_error_code` and `router_error_name` are
-the [error code](../reference/error-codes.md) of the failure. On a write, `router_error`
-names the router's own error and `write_outcome` matches the `Router-Write-Outcome`
-header. When the router writes one of these replies to a batch that holds a write, the
-reply is an array with one error for each request in it that has an `id`: the write's error for a write, and
+On a write, `write_outcome` matches the `Router-Write-Outcome` header. When the router writes
+one of these replies to a batch that holds a write, the reply is an array with one error for
+each request in it that has an `id`: the write's error for a write, and
 `NO_PROVIDER_ANSWER`, `NO_PROVIDERS`, `PROVIDER_UNAVAILABLE` or `REQUEST_REFUSED` for a read.
+
+Over the WebSocket there is no status and there are no headers:
+
+| Case | Reply |
+| --- | --- |
+| A message over the rate limit | Code `429`, `Too Many Requests`, with your `id` |
+| Unsubscribing an id that is not yours | `-32603` `Internal error`, data `subscription not found`, with your `id` |
+| A subscribe or unsubscribe that failed | `{"Error_Received":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<sentence>\"}"}`. This one is not shaped like JSON-RPC. The sentence is `could not start subscription` or `upstream unsubscribe failed`. When the router refused the request itself, for example over a limit, the reason is in the sentence too. |
+| Any other failed request | The reply the same request gets over `POST`, without its status and headers: a node's JSON-RPC reply as it came, or the router's JSON-RPC error with your `id` and the `guid` in `error.data` |
+
+!!! note "Up to v1.8.0"
+    Routers up to v1.8.0 answer a read no node answered with `-32000` and
+    `no answer from upstream: <kind of failure>` (or `no answer from upstream within <timeout>`),
+    with `router_error_code` and `router_error_name` in `error.data`, and the other refusals
+    and router failures with `-32000`, `500` and the reason in `error.data.error`. A request no
+    node could be selected for gets `500` and `No pairings available.`.
 
 The router also changes a node's reply in three cases:
 
@@ -300,14 +368,15 @@ router-fast-tx-participants: [node-a node-b]
 {"jsonrpc":"2.0","id":8,"result":"0x<transaction hash>"}
 ```
 
-**A body that is not JSON.** The router answers without calling a node, with `id: -1`.
+**A body that is not JSON.** The router answers `400` without calling a node, with
+`id: null`.
 
 ```bash
 curl -s http://127.0.0.1:3360 -H 'Content-Type: application/json' -d '{"jsonrpc":'
 ```
 
 ```json
-{"jsonrpc":"2.0","id":-1,"error":{"code":-32700,"message":"Parse error","data":"Failed to parse the request body as JSON"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error: the request body is not valid JSON.","data":{"router_error":"REQUEST_REFUSED","guid":"<guid>"}}}
 ```
 
 **A subscription.** Open a WebSocket on any path and subscribe. Each notification
