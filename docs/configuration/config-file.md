@@ -296,7 +296,8 @@ cross-validation:
     `insufficient-groups` before any node is asked. In the example above, `eth_getLogs` needs three
     providers with a URL for it. Up to v1.7.6, a `max-participants` floor above them was not
     refused: the providers left answered when they reached `agreement-threshold`. The startup log
-    warns about a policy that cannot be met.
+    warns about a policy that cannot be met. Up to v1.7.6, that warning ignores `methods` lists, so
+    a policy that only a `methods` list leaves short gets no warning.
 
 ## Secrets
 
