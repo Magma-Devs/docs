@@ -81,6 +81,8 @@ A node URL can be restricted to some methods with [`methods`](config-file.md#met
 
 This holds with and without `--shared-state`.
 
+Routers up to v1.7.6 do otherwise. Without `--shared-state`, the session moves to the node that served the request and stays there. With `--shared-state`, a request for that method fails until the session's choice expires.
+
 ## When to use it
 
 | Scenario | Sticky session? |
@@ -124,7 +126,7 @@ A request fails if the session's node cannot serve it (it is busy, or too far be
 
 | Directive | Behaviour |
 |---|---|
-| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. With `router-select-provider-allow-retry: true`, a named node that has no URL for the request's method is passed over, and the session decides as it would without the header. |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. With `router-select-provider-allow-retry: true`, a named node that has no URL for the request's method is passed over, and the session decides as it would without the header. Routers up to v1.7.6 refuse that request. |
 | [Cross-validation](failover/cross-validation.md) | Wins. Cross-validation needs several nodes, so it cannot be pinned to one. |
 | [`router-extension`](../api/directives.md#override-the-extension) | A session id used for both plain and `archive` calls gets a separate node for each. |
 | [Retry](failover/retry.md) | Strict: the session node's answer, including an error, is returned. No retry or hedge changes nodes, and no `Router-Retries` header is sent. |
