@@ -296,8 +296,11 @@ cross-validation:
     `insufficient-groups` before any node is asked. In the example above, `eth_getLogs` needs three
     providers with a URL for it. Up to v1.7.6, a `max-participants` floor above them was not
     refused: the providers left answered when they reached `agreement-threshold`. The startup log
-    warns about a policy that cannot be met. Up to v1.7.6, that warning ignores `methods` lists, so
-    a policy that only a `methods` list leaves short gets no warning.
+    warns about a policy that cannot be met. It checks the base collection and each add-on and each
+    extension alone, so a request that carries an add-on together with an extension can still be
+    refused with no warning. Up to v1.7.6, it checks the base collection only and ignores `methods`
+    lists, so a policy left short only by `methods` lists, or only on an add-on or extension, gets
+    no warning.
 
 ## Secrets
 
