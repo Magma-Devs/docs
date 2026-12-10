@@ -145,7 +145,9 @@ node answered, or for a write (see [Writes](#writes)).
   [Batch requests](../configuration/failover/retry.md#batch-requests).
 - A batch counts as a node error only when no element succeeded, so one successful
   element makes the whole reply an answer. With `--batch-node-error-on-any`, any failed
-  element makes the batch a node error.
+  element makes the batch a node error. Either way, a batch with a failed element carries
+  `router-identified-node-error: true`, and it is never cached or served from the cache,
+  so a repeat of it reaches a node.
 - The router reads the messages of the failed elements, not their codes, so only the
   message rows of the table apply to a batch. The one exception: when every element is a
   rate limit, read by its own code and message, the batch is a rate limit.
