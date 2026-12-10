@@ -147,6 +147,10 @@ A 500 is read as the caller's answer only when its body is one of the forms list
 above. Any other 500 stays `NODE_INTERNAL_ERROR` and counts against the node, so a
 broken node that answers 500 with an empty or HTML body is still taken out of rotation.
 
+Up to v1.8.0, a 400 with `unknown block` anywhere in its message is `CHAIN_BLOCK_NOT_FOUND`,
+and a transaction search's 500 that names a query the node could not read is
+`NODE_INTERNAL_ERROR`: asked of another node and counted against this one.
+
 These retries are for reads. A write goes to several nodes at once and is not sent
 again, unless every node it went to was rate limited (a 429 or a rate-limit error). A
 rate-limited node turns a write away before running it, so sending it again cannot run
