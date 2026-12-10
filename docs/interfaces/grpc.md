@@ -108,7 +108,7 @@ every request through them fails.
   with the node's values: `x-sui-checkpoint-height`, `x-sui-timestamp-ms`,
   `x-sui-timestamp`, `x-sui-epoch`, `x-sui-chain-id`, `x-sui-chain`,
   `x-sui-lowest-available-checkpoint` and `x-sui-lowest-available-checkpoint-objects`. The
-  node's `server` header does not.
+  node's `server` header does not. A stream gets none of them (see [Streaming](#streaming)).
 - On success the node's headers come as response headers and its trailers as trailers.
   An error reply is trailers-only, so on an error both come as trailers.
 - The router adds its own [response headers](../api/directives.md#response-headers). On
