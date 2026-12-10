@@ -200,7 +200,7 @@ What is not accepted:
 
 - **`already known` under any other HTTP status.** It is read by its status, so the write's outcome is unknown.
 - **A write every node answered `nonce too low`.** It returns the node's answer as is, with no `Router-Write-Outcome`.
-- **`eth_sendTransaction`, a batch, and other chains' "already have it" answers.** They are handled as before.
+- **`eth_sendTransaction`, a batch, and other chains' "already have it" answers.** The other rows of the table apply to them.
 
 ## How failover works with other features
 
