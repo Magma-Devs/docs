@@ -425,6 +425,14 @@ not complete, gets `UNAVAILABLE` only when the reply says no copy of it was sent
 `NO_PROVIDERS` or `NO_PROVIDER_ANSWER`. Otherwise the write may have run, and it gets
 `UNKNOWN` and `OUTCOME_UNKNOWN`, with the same message.
 
+Up to v1.8.0, no reply carries `router-error` or the `ErrorInfo` detail, and
+`unable to get method name` is `UNAVAILABLE`. A header value gRPC cannot send, a
+cross-validation header the router cannot use, a refusal in the router's own words, a
+cross-validated call that did not settle, another write whose outcome is unclear, and any
+other failure get `UNKNOWN` with the message
+`Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}`. `Error_GUID`
+matches the `Router-Guid` header.
+
 A node's error reaches you as the node sent it: the same status code, message and status
 details, for example a `google.rpc.BadRequest` that names the field that is wrong, with
 the node's trailers that pass the rule in [Metadata](#metadata). On a stream, the node's
