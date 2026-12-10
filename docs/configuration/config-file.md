@@ -129,7 +129,7 @@ direct-rpc:
 | `addons` | Add-ons and extensions this URL serves, e.g. `["archive", "debug"]`. A request for an add-on goes only to URLs that list it. The URL still takes ordinary requests unless `standalone-addons` is set. |
 | `standalone-addons` | `true` makes this URL serve only the add-ons in `addons`, and no ordinary traffic. Default `false`. See [A URL that serves only its add-ons](#standalone-addons-a-url-that-serves-only-its-add-ons). |
 | `methods` | Restrict this URL to the listed methods. Only those methods route here, and each of them goes to the URLs that list it while one of them is in rotation. See [Restricting a URL to some methods](#methods-restricting-a-url-to-some-methods). |
-| `internal-path` | Path override when proxying through a gateway. |
+| `internal-path` | The path of the chain's spec this URL serves, such as `/v2`, on a chain whose spec serves APIs under paths of its own. See [The URL for each path of the spec](#internal-path-the-url-for-each-path-of-the-spec). |
 | `ip-forwarding` | Forward the client IP via `X-Forwarded-For` to the upstream. No effect on gRPC. |
 | `skip-verifications` | Skip chain-tracker startup checks for this URL, e.g. `["pruning", "tx-indexing"]`. |
 | `auth-config` | Per-URL authentication. See [Authentication](authentication.md). |
@@ -212,6 +212,40 @@ Across providers:
 The router's own checks still reach every URL, whatever its list. When it loads a provider, and again at each epoch, it verifies each URL with its chain's checks (on Ethereum, `eth_chainId`, `eth_getCode` and `eth_getBlockByNumber`), and it reads each URL's chain head (`eth_blockNumber`) while it runs. A URL whose node answers only its listed methods fails that verification and is dropped. A URL with a `methods` list must also answer its chain's verification and head methods.
 
 WebSocket URLs and subscriptions do not read the list: a `wss://` URL with a list still receives subscriptions such as `eth_subscribe`.
+
+### `internal-path` - the URL for each path of the spec
+
+Some chain specs serve APIs under paths of their own, such as `/rpc/v0_8` on Starknet, or `/v2`
+and `/v3` on TON. A request for one of those APIs goes to a URL that serves its path.
+
+- A URL with `internal-path` serves that path, and the router dials it as written.
+- A URL without `internal-path` serves the spec's root APIs, if the spec has any, and the spec's
+  paths: an `http(s)://` URL the paths without subscriptions, a `ws(s)://` URL the paths with
+  them. For each path, the router dials the URL with the path put under the URL's own path, one
+  slash between them, and the URL's query after it: `https://node.example/key?network=main`
+  serves `/v2` at `https://node.example/key/v2?network=main`.
+- A URL without `internal-path` whose own path already ends in a spec path serves that path as
+  written, a query or one trailing slash after the path included:
+  `https://node.example/api/v2?api_key=KEY` and `https://node.example/api/v2/` serve `/v2` as
+  written. A query that only spells the path does not count:
+  `https://node.example/api?next=/v2` serves `/v2` at `https://node.example/api/v2?next=/v2`.
+
+Such a URL still serves the spec's other paths under its own path: `https://node.example/api/v2`
+serves `/v3` at `https://node.example/api/v2/v3`. To serve each path from a URL of its own, set
+`internal-path` on each URL:
+
+```yaml
+    node-urls:
+      - url: "https://node.example/api/v2?api_key=${RPC_KEY}"
+        internal-path: "/v2"
+      - url: "https://node.example/api/v3?api_key=${RPC_KEY}"
+        internal-path: "/v3"
+```
+
+Up to v1.8.0, the router appends the path to the URL's text, unless that text already ends in
+the path: `https://node.example/key?network=main` serves `/v2` at
+`https://node.example/key?network=main/v2`, `https://node.example/api/v2/` serves it at
+`https://node.example/api/v2//v2`, and `https://node.example/api?next=/v2` serves it as written.
 
 ### `accept-encoding` - compressed upstream replies
 
