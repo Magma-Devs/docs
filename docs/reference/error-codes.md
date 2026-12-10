@@ -106,8 +106,10 @@ write's code differs from a read's, the row says so.
 
 These are the rules of routers built after v1.8.0. Up to v1.8.0, a REST 409 is
 `CHAIN_TX_ALREADY_KNOWN` and not retried, a 407, 426 or 451 is `NODE_ACCESS_DENIED`, a body
-phrase can decide a 401, 402 or 403, a 404 on a path the spec does not list is retried,
-any other 4xx is `UNKNOWN_ERROR`, and a read follows any redirect.
+phrase can decide a 401, 402 or 403, a 404 on a path the spec does not list is retried
+while a 401, 402, 403, 407, 426 or 451 there ends the request, any other 4xx is
+`UNKNOWN_ERROR`, every node error carries `router-identified-node-error`, and a request
+follows any redirect, a write's included.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
