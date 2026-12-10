@@ -114,10 +114,11 @@ Things to know before you turn it on:
   `smartrouter_chain_idle` is `1`.
 - **Subscriptions do not keep a chain awake.** An open `eth_subscribe` neither keeps a
   chain active nor wakes it. Unary requests over a websocket do.
-- **A disabled upstream does not recover through polls while the chain is idle.** It comes
-  back at the next full verification pass that finds it passing (`--verifications-interval`),
-  through the background health prober, when a request it is lent as the last chance
-  succeeds, or after the wake. An epoch boundary alone does not bring it back.
+- **A disabled upstream does not recover through polls while the chain is idle,** unless
+  `--chain-tracker-idle-poll-interval` keeps polling it. It comes back at the next full
+  verification pass that finds it passing (`--verifications-interval`), when a request it is
+  lent as the last chance succeeds, or through the background health prober once the wake
+  polls it again. An epoch boundary alone does not bring it back.
 
 ### Polling slower than the chain
 
