@@ -202,6 +202,8 @@ What is not accepted:
 - **A write every node answered `nonce too low`.** It returns the node's answer as is, with no `Router-Write-Outcome`.
 - **`eth_sendTransaction`, a batch, and other chains' "already have it" answers.** The other rows of the table apply to them.
 
+Routers up to v1.8.0 never send `Router-Write-Outcome: accepted` on JSON-RPC and do not count `already known` as accepted.
+
 ## How failover works with other features
 
 ### Pinning
