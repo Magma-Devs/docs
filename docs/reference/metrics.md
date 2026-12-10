@@ -773,9 +773,13 @@ counts began again from `0`.
 ### Classified errors - `smartrouter_errors_*`
 
 These metrics are defined in [`error_metrics.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/error_metrics.go).
-The `error_name` and `error_category` labels come from the classifier registry. See
-[Error codes](error-codes.md) for the full set of names and their retryability.
+The `error_name` and `error_category` labels come from the classifier registry, or, for a
+verdict a chain defines, from its spec row. See [Error codes](error-codes.md) for the full
+set of names and their retryability. A name a chain defines can carry a different
+`retryable` value per `chain_id`.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `smartrouter_errors_total` | Counter | `error_name`, `error_category`, `retryable`, `chain_id` | Errors classified by name, category, retryability, and chain. |
+| `smartrouter_spec_error_rows_hits_total` | Counter | `chain_id`, `apiInterface`, `row_id`, `scope` | Node errors a chain's spec row read, per row, at every [stage](error-codes.md#when-a-chains-rows-decide). `scope` is `read` or `write`. |
+| `smartrouter_spec_error_rows_mismatch_total` | Counter | `chain_id`, `apiInterface`, `kind`, `row_id`, `code_error`, `spec_error`, `scope` | Node errors on which the chain's spec rows and the router's built-in chain-specific rows disagree. `kind`: `differ` (both read it, with different verdicts, `code_error` and `spec_error`), `code_only` (only a built-in row read it), `spec_only` (only a spec row read it). The stage moves on only after a window with none. |
