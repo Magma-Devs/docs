@@ -16,8 +16,8 @@ which go back to the caller.
 | --- | --- |
 | A method the chain's spec declares for REST, on any path, for example `GET /cosmos/base/tendermint/v1beta1/blocks/latest`. Cosmos and Aptos declare `GET` and `POST`. | Sends the same method, path and query string to a node. A `POST`, `PUT` or `PATCH` sends its body too. Any other method sends no body. A path the spec does not list is sent too. |
 | A write: a request the chain's spec marks as a write, for example `POST /cosmos/tx/v1beta1/txs` | Sends it to several nodes at once (see [Writes on every interface](index.md#writes-on-every-interface)). The first node that accepts it answers the caller. |
-| A method the spec does not declare, for example `PUT` on Cosmos | Not sent. The router answers `501` itself (see [Replies the router writes](#replies-the-router-writes)). |
-| `OPTIONS`, `DELETE`, or a `GET` on the health check path (`/router/health` by default) | Not sent. The router answers itself: `204` with no body to `OPTIONS` (the CORS preflight) and to `DELETE`, and the router's health to the health check path. |
+| A method the path is not served with, for example `PUT` on Cosmos | Not sent. The router answers `405`, with `Allow` naming the methods the path is served with (see [Replies the router writes](#replies-the-router-writes)). |
+| `OPTIONS`, or a `GET` on the health check path (`/router/health` by default) | Not sent. The router answers itself: `204` with no body to `OPTIONS` (the CORS preflight), and the router's health to the health check path. |
 | A WebSocket upgrade | Not served. A REST listener has no WebSocket route, so the request goes to a node as a plain `GET`. A REST chain has no subscriptions. |
 
 You set the interface per listener with `api-interface: "rest"` in the
@@ -40,6 +40,8 @@ A 2xx reply is a node error in these cases:
 - A write answered with an HTML page, such as a CDN or WAF page in front of the node.
 - On java-tron's HTTP API (paths under `/wallet/`, `/walletsolidity/` and `/walletpbft/`):
   a body whose only member is `Error`, and a broadcast the node refused.
+- On a chain whose spec declares `plain_text`, a read whose body is not valid JSON (see
+  [A 2xx that is not JSON](#a-2xx-that-is-not-json)).
 
 The rules run from specific to general. A body that names what went wrong is matched
 first, whatever the status, except that a read's 401, 402 or 403 is decided by its status
@@ -198,16 +200,9 @@ sent again, not even when every node it went to was rate limited: a gateway can 
 caller, whatever the other nodes replied. `Router-Retries` is always `0` for a write, so
 the header is absent.
 
-When no node accepts the write:
-
-- If a node may have run it, the router answers `500` itself, with
-  `transaction status unclear` in the message. A node may have run it when it did not
-  answer in time, when its connection broke after the write went out, or when it answered
-  `502`, `504`, `522`, `524` or a 5xx in the `NODE_UNLISTED_SERVER_ERROR` row. Check the
-  chain before you send the transaction again.
-- Otherwise the caller gets one node's reply as it came.
-
-A REST write reply carries no `Router-Write-Outcome` header.
+What the caller gets when no node accepts the write, and when the reply carries
+`Router-Write-Outcome`, is in
+[What the caller gets on REST](../configuration/failover/backup.md#on-rest).
 
 ## Replies the router writes
 

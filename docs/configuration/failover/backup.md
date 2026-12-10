@@ -195,6 +195,8 @@ A REST write follows a redirect only when it is a `307` or `308` to the node url
 
 The reply to a REST write never says "failed" when a copy may have run. "Unknown" asks you to look the transaction up, never to sign it again.
 
+This describes routers built after v1.8.0. Up to v1.8.0, a REST write that no node accepted gets the router's `500` with `transaction status unclear` when a node may have run it, and one node's reply otherwise, never with `Router-Write-Outcome`.
+
 ## How failover works with other features
 
 ### Pinning
