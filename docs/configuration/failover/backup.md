@@ -187,7 +187,7 @@ A JSON-RPC `eth_sendRawTransaction`, or one of its variants such as `eth_sendRaw
 - **The node served it.** Its answer holds the transaction's hash, or a receipt for the sync variants.
 - **The node answered that it already has it,** inside HTTP 200: `already known` (geth, Erigon), `AlreadyKnown` (Nethermind) or `Known transaction` (Besu). The transaction may have reached that node through another node's copy of this write.
 
-An accepted write wins over every other answer. A `nonce too low` that came back first, a `5xx`, a `429`, a `403`, a timeout and a node that never answered all lose to it. The router still waits for every node, so when one node served the write, its answer is the one returned.
+An accepted write wins over every other answer. A `nonce too low` that came back first, a `5xx`, a `429`, a `403`, a timeout and a node that never answered all lose to it. The first node that serves the write ends the wait. An `already known` answer does not: the router waits for the other nodes, so a node that serves the write later is the one returned, and a node that never answers keeps the reply waiting until the budget ends.
 
 The caller gets the accepting node's answer as is, with two headers:
 
