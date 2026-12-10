@@ -430,8 +430,8 @@ IP address in one is written `[address]`.
 | `No Providers For Addon` | The method needs an add-on that no node serves. |
 | `Selected provider not available` | `router-select-provider`, or with `--shared-state` a sticky session's binding, names a node the router cannot use for the request: a backup, a blocked node, or one that does not serve the request. |
 | `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case. |
-| `Selected provider cannot be retried` | The pinned node is busy. |
-| `Sticky session provider cannot be retried` | The sticky session's node already failed this request. |
+| `Selected provider cannot be retried` | The pinned node is busy, or the request's own `router-providers-block` names it. |
+| `Sticky session provider cannot be retried` | The sticky session's node already failed this request, or the request's own `router-providers-block` names it. |
 | `Sticky session provider cannot take this request; a sticky request is not served by another provider` | The sticky session's node is busy. |
 | `pinned provider is too far behind the chain tip; a pinned request is not served by another provider` | The pinned node is too far behind the chain tip for the request. |
 | `requested cross-validation maxParticipants exceeds available candidate endpoints` | Cross-validation asks for more participants than there are nodes for the request. |
