@@ -17,9 +17,8 @@ sends itself.
 | --- | --- |
 | A unary call to any service and method | Forwards your request bytes unchanged to a node on the same method path. Bytes that are not a valid protobuf message are refused with `INVALID_ARGUMENT`, and no node is asked. |
 | A call to a method the chain's spec does not list | Forwards it anyway. If that node refuses it, for example with `UNIMPLEMENTED`, the refusal is the answer and no other node is asked. |
-| A method the chain's spec switches off | Refused with `UNIMPLEMENTED`, `The router does not serve this method`. No node is asked. |
+| A method the chain's spec switches off (`"enabled": false`) | Refused with `UNIMPLEMENTED`, `The router does not serve this method`. No node is asked. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | A method the chain's spec marks as a write, for example `cosmos.tx.v1beta1.Service/BroadcastTx` | Sends it to several nodes at once. See [Writes](#writes). |
-| A method the chain's spec switches off (`"enabled": false`) | Refused with `UNIMPLEMENTED` before any node is asked. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | A server-streaming call to a method the chain's spec declares as a subscription | Opens a stream. See [Streaming](#streaming). |
 | Any other server-streaming call | Refused with `UNIMPLEMENTED`. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | A client-streaming or two-way-streaming call | Refused with `UNIMPLEMENTED`. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
@@ -110,7 +109,7 @@ every request through them fails.
   with the node's values: `x-sui-checkpoint-height`, `x-sui-timestamp-ms`,
   `x-sui-timestamp`, `x-sui-epoch`, `x-sui-chain-id`, `x-sui-chain`,
   `x-sui-lowest-available-checkpoint` and `x-sui-lowest-available-checkpoint-objects`. The
-  node's `server` header does not.
+  node's `server` header does not. A stream gets none of them (see [Streaming](#streaming)).
 - On success the node's headers come as response headers and its trailers as trailers.
   An error reply is trailers-only, so on an error both come as trailers.
 - The router adds its own [response headers](../api/directives.md#response-headers). On
@@ -312,7 +311,7 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 | What happens on the node's side | What your stream gets |
 | --- | --- |
 | The stream ends normally | It ends with `OK` |
-| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status and message |
+| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status, message and details, with secrets removed as on a unary call. The node's trailers do not reach you. |
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
 | You fall 100 messages behind | It ends with `UNAVAILABLE`, `subscription ended: the client did not keep up with its pushes` |
@@ -345,7 +344,7 @@ the shape by what the call does, and refuses it the same way:
 
 **Methods switched off on Sui and Concordium.** These stream their replies, and the router
 does not serve them yet. Their specs switch them off, so a call to one is refused at once.
-The testnet specs inherit the switch-off.
+The testnet and devnet specs inherit the switch-off.
 
 | Chain | Methods |
 | --- | --- |
@@ -408,14 +407,15 @@ replies, the router's own headers, for example the cross-validation ones, come a
 
 A node's error reaches you as the node sent it: the same status code, message and status
 details, for example a `google.rpc.BadRequest` that names the field that is wrong, with
-the trailers the spec passes. When every node answers with an error, you get one node's
-status, message and details, never a mix. A write is the exception: when no node
-accepted it and one reply means it may have run, you get the router's `UNKNOWN` reply,
-not a node's status (see [Writes](#writes)).
+the node's trailers that pass the rule in [Metadata](#metadata). On a stream, the node's
+trailers do not reach you (see [Streaming](#streaming)). When every node answers with an
+error, you get one node's status, message and details, never a mix. A write is the
+exception: when no node accepted it and one reply means it may have run, you get the
+router's `UNKNOWN` reply, not a node's status (see [Writes](#writes)).
 
 The router removes secrets, such as an API key, from the message and from the details.
-On `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED`, which are about the
-router's own account at the node, it also masks the account the details name, such as a
+On `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED`, which are usually about
+the router's own account at the node, it also masks the account the details name, such as a
 project number, a consumer id or an account email. A detail the router cannot read
 passes as the node sent it when it holds no secret, and is left out when it does.
 
