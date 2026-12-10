@@ -303,7 +303,7 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 | What happens on the node's side | What your stream gets |
 | --- | --- |
 | The stream ends normally | It ends with `OK` |
-| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status and message |
+| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status, message and details, with secrets removed as on a unary call. The node's trailers do not reach you. |
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
 | You fall 100 messages behind | It ends with `UNAVAILABLE`, `subscription ended: the client did not keep up with its pushes` |
@@ -394,14 +394,15 @@ matches the `Router-Guid` header.
 
 A node's error reaches you as the node sent it: the same status code, message and status
 details, for example a `google.rpc.BadRequest` that names the field that is wrong, with
-the trailers the spec passes. When every node answers with an error, you get one node's
-status, message and details, never a mix. A write is the exception: when no node
-accepted it and one reply means it may have run, you get the router's `UNKNOWN` reply,
-not a node's status (see [Writes](#writes)).
+the node's trailers that pass the rule in [Metadata](#metadata). On a stream, the node's
+trailers do not reach you (see [Streaming](#streaming)). When every node answers with an
+error, you get one node's status, message and details, never a mix. A write is the
+exception: when no node accepted it and one reply means it may have run, you get the
+router's `UNKNOWN` reply, not a node's status (see [Writes](#writes)).
 
 The router removes secrets, such as an API key, from the message and from the details.
-On `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED`, which are about the
-router's own account at the node, it also masks the account the details name, such as a
+On `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED`, which are usually about
+the router's own account at the node, it also masks the account the details name, such as a
 project number, a consumer id or an account email. A detail the router cannot read
 passes as the node sent it when it holds no secret, and is left out when it does.
 
