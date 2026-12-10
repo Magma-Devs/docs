@@ -472,9 +472,10 @@ IP address in one is written `[address]`.
 | `all endpoints failed consistency pre-validation` | Every node picked for a cross-validated call is behind the chain tip. |
 
 On a read, each of these is `UNAVAILABLE`. Its `router-error` is `PROVIDER_UNAVAILABLE` for
-the six about a pinned or sticky node, and `NO_PROVIDERS` for the others, or
-`NO_PROVIDER_ANSWER` when a node had already been asked. A write gets `UNAVAILABLE` only
-when no copy of it was sent (see [Replies the router writes](#replies-the-router-writes)).
+the six about a pinned or sticky node, and `NO_PROVIDERS` for the others.
+`No pairings available.` and `No Providers For Addon` get `NO_PROVIDER_ANSWER` instead when
+a node had already been asked. A write gets `UNAVAILABLE` only when no copy of it was sent
+(see [Replies the router writes](#replies-the-router-writes)).
 
 The cross-validation refusals also carry `router-cross-validation-status: failed` and
 `router-cross-validation-failure-reason` (`insufficient-capacity` or `insufficient-groups`)
