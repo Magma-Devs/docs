@@ -335,7 +335,7 @@ the shape by what the call does, and refuses it the same way:
 
 **Methods switched off on Sui and Concordium.** These stream their replies, and the router
 does not serve them yet. Their specs switch them off, so a call to one is refused at once.
-The testnet specs inherit the switch-off.
+The testnet and devnet specs inherit the switch-off.
 
 | Chain | Methods |
 | --- | --- |
