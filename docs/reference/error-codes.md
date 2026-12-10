@@ -152,8 +152,9 @@ Since v1.6.0 that is also retried on another node, under the
 **On a path the chain's spec does not list, a 404, 405 or 501 ends a read at the first
 node.** Every node is expected to give that answer for a path the chain does not define,
 so asking another one costs a call and changes nothing. Any other reply to such a read
-asks another node, a 401, 402 or 403 included. A broadcast the spec does not list still
-goes to several nodes at once, and one node's 404 does not stop it.
+asks another node, a 401, 402 or 403 included. A broadcast the spec does not list goes to
+one node at a time, not to several at once. A 404 or a 5xx there asks another node, and a
+401, 402, 403, 405, 407, 426, 451 or 501 ends it at the first node.
 
 **A REST 401, 402 or 403 is retried.** These are the endpoint refusing the router
 itself: its credentials, its plan or quota, a WAF or IP rule. On a read the status
