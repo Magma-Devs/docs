@@ -120,15 +120,18 @@ is one setting for the whole router, not one per chain:
 | `reads` | The chain's rows decide. | The built-in rows decide. The chain's rows are only counted. |
 | `all` | The chain's rows decide. | The chain's rows decide. |
 
-A chain's rows act only from the specs the router image bundles. Rows from a
-`--use-static-spec` source are counted, never used.
+A chain's rows come from the lava-specs version the router loads with
+[`--use-static-spec`](cli.md#specs), pinned to a tag or a commit. To change a chain's
+rows, point `--use-static-spec` at another tag or commit and restart the router. That is
+a settings change, not a router release.
 
 At every stage the router counts each reply a chain's row reads, in
 [`smartrouter_spec_error_rows_hits_total`](metrics.md#classified-errors-smartrouter_errors_),
 and each reply on which the chain's rows and the built-in chain-specific rows disagree,
 in `smartrouter_spec_error_rows_mismatch_total`. Move a router to `reads` only after the
 mismatch counter has shown none on reads for 7 days, and to `all` only after it has
-shown none on writes for 30 days.
+shown none on writes for 30 days. Each window counts one spec version: after moving to
+another tag or commit, start it again.
 
 ### Verdicts a chain defines
 
