@@ -8,7 +8,7 @@ description: "How the primary and backup tiers relate: when a backup gets traffi
 Smart Router has two tiers of upstream nodes:
 
 - **Primaries**, under `direct-rpc`, serve all traffic.
-- **Backups**, under `backup-direct-rpc`, are an emergency fallback. A request reaches a backup only when **no primary can take that request**.
+- **Backups**, under `backup-direct-rpc`, are an emergency fallback. A request reaches a backup only when **no primary can take that request**, or as a read's [deciding attempt](#the-deciding-attempt).
 
 The tier is chosen again on every request and on every attempt inside a request. Nothing switches a router "over to backup": the next request starts with the primaries again. What does carry over between requests is the state of each node: whether it is blocked, switched off after repeated failures, or held off after a rate limit.
 
@@ -37,6 +37,7 @@ For each attempt, the router first picks from the primaries. A primary drops out
 | A primary is... | Does that move the attempt to a backup? |
 |---|---|
 | already asked by this request (answered with an error, or still running) | **Yes**, once every primary has been asked |
+| not yet asked by a read that makes its [deciding attempt](#the-deciding-attempt) after asking primaries only | **Yes**, when a backup can take it |
 | blocked, because every one of its URLs was switched off after repeated failures | **Yes** |
 | missing the add-on or extension the request needs (for example `debug` or `archive`) | **Yes**, on the first attempt. See [Methods only a backup serves](#methods-only-a-backup-serves) |
 | behind the chain tip, for a request at `latest` | **Yes** |
@@ -46,22 +47,39 @@ For each attempt, the router first picks from the primaries. A primary drops out
 | **slow** | **Not directly.** After the [per-attempt window](timeout.md) the router asks the next primary while the slow attempt keeps running. A backup is asked only once every primary is busy on the request |
 | named by `router-select-provider` | **No.** The named primary answers, or the request fails. With `router-select-provider-allow-retry: true`, the named primary gets the first attempt, and if it fails, the retry goes through normal selection and can reach a backup. See [Pinning](#pinning) |
 
-A URL is switched off after `--bench-after` consecutive failures (default `50`). A provider is blocked when all of its URLs are switched off. Only failures that are the node's fault count: a rate limit, an unsupported method or a caller mistake does not.
+A URL is switched off after `--bench-after` consecutive failures (default `50`). A provider is blocked when all of its URLs are switched off. Only failures that are the node's fault count: a rate limit, an unsupported method or a caller mistake does not. A read's fault that comes in the node's own error document counts only once another node answers the same request (see [The deciding attempt](#the-deciding-attempt)).
 
 ### Errors: the retry limit can end a request before any backup
 
-A request stops when it has seen more than `--set-relay-retry-limit` errors (default `3`), counting errors from every node, rate limits included. The limit does not know a backup is still untried. So when every primary fails at the same time, a backup is reached only if the limit allows as many errors as there are primaries:
+A request stops when it has seen more than `--set-relay-retry-limit` errors (default `3`), counting errors from every node, rate limits included. The limit does not know a backup is still untried. So when every primary fails at the same time, a backup is reached only if the limit allows as many errors as there are primaries, or through a read's [deciding attempt](#the-deciding-attempt):
 
 | Primaries | All fail fast (5xx, refused connection, node error), default limit `3` |
 |---|---|
 | 1 to 3 | the backup is asked next and can answer |
-| 4 or more | **the request stops after the fourth error.** No backup is asked. The caller gets a primary's answer as is, or the router's `502` when no primary answered (see [What the caller gets](#what-the-caller-gets-when-neither-tier-can-serve)) |
+| 4 or more | **the request stops after the fourth error.** No backup is asked, unless the request is a read that makes a [deciding attempt](#the-deciding-attempt). The caller gets a primary's answer as is, or the router's `502` when no primary answered (see [What the caller gets](#what-the-caller-gets-when-neither-tier-can-serve)) |
 
 This is how the router is designed: the limit bounds how much one request costs. It changes once the failing primaries are blocked. A blocked primary is not selected at all, so later requests go straight to the backups. That takes `--bench-after` failures per URL.
 
 If you run four or more primaries and want an error burst to reach the backups right away, raise `--set-relay-retry-limit` to at least the number of primaries. Each extra retry is one more upstream call.
 
 A non-retryable error, such as `execution reverted` or a malformed request, ends the request at once on any tier. See [Retry](retry.md#whats-retryable).
+
+#### The deciding attempt
+
+Some of a node's faults come in its own error document: a JSON-RPC or Tendermint RPC error object such as `{"code":-32603,"message":"internal error"}`, a REST JSON object such as a `500` with `{"code":2,"message":"internal error"}`, or a GraphQL `errors` list. A fault is an error that counts against the node. Each interface's page says which replies do: [JSON-RPC](../../interfaces/jsonrpc.md#how-the-router-reads-a-json-rpc-reply), [Tendermint RPC](../../interfaces/tendermintrpc.md#how-the-router-reads-a-tendermint-rpc-reply), [REST](../../interfaces/rest.md#how-the-router-reads-a-rest-reply), [GraphQL](../../interfaces/graphql.md#how-the-router-reads-a-nodes-reply). An error object that does not count against the node, such as `-32601` (method not found), is not a fault. On a read, a fault in the node's own error document counts toward `--bench-after` only once another node answers the same request. When no node answers, none of them is counted.
+
+When every error of a read is such a fault, the read does not stop where the retry limit or the 10-attempt ceiling would stop it. It makes one more attempt, its deciding attempt, if a node it has not asked could take it. This holds at `--set-relay-retry-limit 0` too.
+
+- **Where it goes.** To a backup when the read has asked primaries only, even if a primary is still unasked. Otherwise to another node the read has not asked.
+- **How long the caller waits.** At most one [per-attempt window](timeout.md). No other attempt goes out beside it or after it.
+- **What the caller gets.** If the deciding attempt answers within the window, the caller gets that answer, and the errors before it count against their nodes. If it fails, or does not answer within the window, the caller gets one node's error, picked as when every node fails (see [What the caller gets](#what-the-caller-gets-when-neither-tier-can-serve)). When the caller is answered at the window, the request's `relay_end` log line has `stop_reason=DecidingAttemptUnanswered`.
+- **After the reply.** A deciding attempt the caller stopped waiting for runs on to its own budget. Its late answer does not reach the caller, but it still counts the errors before it. If it runs out of budget, that counts against its node, as for any attempt. One deciding attempt runs at a node at a time: while one runs there, other reads send theirs elsewhere or make none.
+
+So with four primaries that answer `-32603` and a backup that works, a read whose deciding attempt reaches the backup gets the backup's answer, and each primary's URL is switched off after `--bench-after` such reads. A read that finds another read's deciding attempt still running at the backup makes none, and gets a primary's error. When every node of both tiers fails the same way, each read costs one more call and at most one more window, and no node is counted.
+
+A read makes no deciding attempt once it has met an error that is not a fault, such as a rate limit, method not found or a node that does not hold the data, or a fault the router counts at once, such as a refused connection, or a `502` or `504` on JSON-RPC, Tendermint RPC or REST, whatever its body. Writes, gRPC reads, [pinned](#pinning) and [cross-validated](#cross-validation) requests, batches while batch retries are off, and a REST broadcast the chain's spec does not list make none either.
+
+Up to v1.8.0, such a read stopped at the limit, and only a fault in a GraphQL `errors` list waited for another node's answer: a fault in a JSON-RPC, Tendermint RPC or REST error document counted at once.
 
 ### Quiet nodes: the window and the budget
 
@@ -229,7 +247,7 @@ Subscriptions fail over differently from requests:
 
 Put your own nodes under `direct-rpc` and the paid provider under `backup-direct-rpc`, as in the example at the top. Normal traffic, including writes, stays on your nodes. Then check:
 
-- **The retry limit.** With four or more primaries, raise `--set-relay-retry-limit` to the number of primaries if an error burst should reach the paid provider at once. Otherwise it is reached only after the primaries are blocked.
+- **The retry limit.** With four or more primaries, raise `--set-relay-retry-limit` to the number of primaries if an error burst should reach the paid provider at once. Otherwise it is reached only after the primaries are blocked, or by a read's [deciding attempt](#the-deciding-attempt).
 - **The window.** Keep `N × --min-relay-timeout` below `--default-processing-timeout`, so quiet primaries leave time for a backup. The Helm chart sets `10s`, so with three or more primaries lower it.
 - **Writes.** Leave `--stateful-to-backup` off unless writes should also go to the paid provider while your nodes are up.
 - **Archive and debug.** If the paid provider is also your only archive or debug node, those requests go to it on every call. See the next recipe.

@@ -123,6 +123,12 @@ then the general JSON-RPC rules.
   the table under [How the router reads a JSON-RPC reply](jsonrpc.md#how-the-router-reads-a-json-rpc-reply),
   with what each one means for retries and for the node.
 
+On a read, a reply whose `error` object counts against the node is counted only once another
+node answers the same request, as on [JSON-RPC](jsonrpc.md#how-the-router-reads-a-json-rpc-reply).
+A read whose every error is such a reply can make one more attempt past the retry limit, its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). Up to v1.8.0
+such a reply was counted at once, and the read stopped at the limit.
+
 **When every node fails**, you get one node's own reply, picked by kind rather than by
 arrival: an error about your request first, then a node that cannot serve it, then a
 node fault, then a rate limit, then a node that refuses the router (`401`, `402`, `403`).

@@ -25,7 +25,7 @@ The [Helm chart](../../deployment/kubernetes.md#the-helm-chart) sets the floor t
 
 ## What happens when the window passes
 
-The window starts the next attempt. It does not end the current one. An attempt ends only when the request ends: a node answers, the [retry policy](retry.md) stops, or the overall budget runs out.
+The window starts the next attempt. It does not end the current one. An attempt ends only when the request ends: a node answers, the [retry policy](retry.md) stops, or the overall budget runs out. A read's [deciding attempt](backup.md#the-deciding-attempt) is the exception: if it has not answered one window after it went out, the read answers the caller without it, and the attempt runs on to its own budget.
 
 A method that is slower than its window still succeeds, as long as it answers within the overall budget. Until September 2026, the window also cancelled the attempt. A method slower than the window could then fail on every node, even with most of the budget unused. That no longer happens.
 
