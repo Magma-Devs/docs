@@ -156,7 +156,7 @@ The reply depends on whether any node answered:
 
 Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. A request that reached no node at all, such as `No pairings available.`, carries them too, but has no `Router-Provider-Address`, because no node was asked. Its request id is in the `Router-Guid` header and in the body.
 
-These are JSON-RPC replies. Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. REST passes a node's answer through the same way, but when the router answers a REST request itself, it uses its own error object and statuses: see [On REST](#on-rest). For a write, the write rows differ by interface.
+These are JSON-RPC replies. Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. REST passes a node's answer through the same way, but when the router answers a REST request itself, it uses its own error object and statuses: see [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes). For a write, the write rows differ by interface, and REST's are in [On REST](#on-rest).
 
 | Situation | HTTP status | Body |
 |---|---|---|
@@ -179,37 +179,15 @@ Before it gives up on blocked nodes, the router lends one switched-off URL to th
 
 ### On REST
 
-A node's answer reaches a REST caller as it does on JSON-RPC: its status, its body and its `Content-Type`. When the router answers a REST request itself, the body is one JSON object:
-
-```json
-{"error":{"code":"NO_PROVIDER_ANSWER","message":"No provider answered this request.","data":{"router_error":"NO_PROVIDER_ANSWER","guid":"7715794963569727594"}}}
-```
-
-- `error.code` and `error.data.router_error` name the router error. The names are the ones JSON-RPC uses.
-- `error.data.guid` is the request id, the same value as the `Router-Guid` header. Every reply the router writes carries that header, a request it refused before asking any node included.
-- `error.message` is one sentence. It names no node, address or connection error. The router's log line carries the cause under the same request id.
-
-This describes routers built after v1.8.0. Earlier routers answer REST with JSON-RPC's statuses and sentences above, as a string inside `{"error": …}`, and answer a method the chain does not serve with `501` (`DELETE` with `204`).
-
-| Situation | HTTP status | `error.code` and sentence |
-|---|---|---|
-| a method the path is not served with, `DELETE` included | `405`, with `Allow` naming the methods the path is served with | `REQUEST_REFUSED` |
-| `HEAD` of a path the chain serves with `GET` | the `GET`'s status and headers, with no body | none: the router sends the node a `GET` and returns its answer without the body. A path the chain's spec lists with a `HEAD` of its own is sent as a `HEAD` |
-| any method on a path the chain serves with no method | `400` | `REQUEST_REFUSED`, `This path is not served.` |
-| a request the router refuses for what it says: a body over the size limit, a header block over the read buffer, an API the chain's spec switches off, a path that cannot be read, a `router-select-provider` name the router has no node for, only one of the two cross-validation headers or a bad value, a `router-providers-block` that excludes every node that could serve the request | `400` | `REQUEST_REFUSED` |
-| the pinned node cannot be asked | `500` | `PROVIDER_UNAVAILABLE`, `The selected provider cannot be asked.` |
-| no node can serve the request: none is left in the pool, or every node is switched off or too far behind the chain tip | `503` | `NO_PROVIDERS`, `No provider can serve this request.` |
-| every node refused or dropped the connection, or no node gave an answer the router could pass back | `502` | `NO_PROVIDER_ANSWER`, `No provider answered this request.` |
-| no node answered before the budget ended | `504` | `NO_PROVIDER_ANSWER`, `No provider answered this request within <timeout>.` |
-| anything else, a failure the router did not expect | `500` | `ROUTER_FAULT`, `The router could not complete this request.` |
+A node's answer reaches a REST caller as it does on JSON-RPC: its status, its body and its `Content-Type`. When the router answers a REST request itself, the body is one JSON error object, under statuses of its own: see [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes).
 
 A REST write goes to several nodes at once and is never sent again. The router reads each node's reply for what it says about the transaction, then answers with one outcome:
 
 | Outcome | When | HTTP status | Reply |
 |---|---|---|---|
-| unknown | the write may have run on a node and no node accepted it: a node was silent, the connection broke after the send, or the answer was a `429`, a `3xx` the router does not follow, an HTML page, or a `4xx` or `5xx` that is neither a `401`, `402` or `403` nor a node's answer the last row names (a `404`, `405`, `408`, `409`, `410`, `451`, `500`, `502` or `503`, for example). Also when the node a `307` or `308` pointed to could not be reached, and when a node refused it (a `400`, or a refusal inside a `200` such as a Cosmos `account sequence mismatch`) while another node's copy may have run, because that copy may hold the transaction | `500` | the router's error object with `OUTCOME_UNKNOWN` and `Status unknown - this transaction may have been broadcast. Look up <hash> before signing anything new.` When the router has no hash for the chain, the sentence ends `Look up this transaction by the hash of your signed bytes before signing anything new.` Headers: `Router-Write-Outcome: unknown`, and `Router-Tx-Hash` when the router knows the hash. `error.data` also carries `write_outcome` and `tx_hash`. Look the transaction up before you sign a new one |
+| unknown | the write may have run on a node and no node accepted it: a node was silent, the connection broke after the send, or the answer was a `429`, a `3xx` the router does not follow, an HTML page, or a `4xx` or `5xx` that is neither a `401`, `402` or `403` nor a node's answer the last row names (a `404`, `405`, `408`, `409`, `410`, `451`, `500`, `502` or `503`, for example). Also when the node a `307` or `308` pointed to could not be reached, and when a node refused it (a `400`, or a refusal inside a `200` such as a Cosmos `account sequence mismatch`) while another node's copy may have run, because that copy may hold the transaction | `500` | the router's [error object](../../interfaces/rest.md#replies-the-router-writes) with `OUTCOME_UNKNOWN` and `Status unknown - this transaction may have been broadcast. Look up <hash> before signing anything new.` When the router has no hash for the chain, the sentence ends `Look up this transaction by the hash of your signed bytes before signing anything new.` Headers: `Router-Write-Outcome: unknown`, and `Router-Tx-Hash` when the router knows the hash. `error.data` also carries `write_outcome` and `tx_hash`. Look the transaction up before you sign a new one |
 | rejected | every node refused it with `401`, `402` or `403`, whatever the body says | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
-| not sent | the write never left the router: the pinned node cannot be asked, no node can serve it, the budget ran out before it was sent, or every connection failed before any byte was sent | `500`, `503`, `502` or `504`, as in the table above | the router's error object, with a sentence that ends `this transaction was not sent.`, and `Router-Write-Outcome: not_sent` |
+| not sent | the write never left the router: the pinned node cannot be asked, no node can serve it, the budget ran out before it was sent, or every connection failed before any byte was sent | `500`, `503`, `502` or `504`, as in [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes) | the router's error object, with a sentence that ends `this transaction was not sent.`, and `Router-Write-Outcome: not_sent` |
 | refused by the router | the request itself was refused before any node was asked: a `router-select-provider` name the router has no node for, or a `router-providers-block` that excludes every node | `400` | `REQUEST_REFUSED`, with `Router-Write-Outcome: not_sent` |
 | the node's answer | a node accepted it; every node refused it and no node's copy may have run: with a status that says the request is wrong (`400`, `406`, `411` to `417`, `422`, `428` or `431`), with the chain's own answer under its status (such as Aptos's `507` `mempool_is_full`), or inside a `200`; or a node answered inside a `200` that it already holds the transaction (a Cosmos `tx already in mempool`, code 19), which is passed back even beside another node's `5xx` | the node's status | the node's answer as is, with no `Router-Write-Outcome` |
 
@@ -221,7 +199,7 @@ The reply to a REST write never says "failed" when a copy may have run. "Unknown
 
 ### Pinning
 
-[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked, the request fails the same way, and no other node is tried. If it is busy, the request also fails at once, with `Selected provider cannot be retried`. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A name the router has no node for gets `400` and `Selected provider is not configured`. On REST these replies are the router's [error object](#on-rest): `500` with `PROVIDER_UNAVAILABLE` for a pin it cannot use, and `400` with `REQUEST_REFUSED` for a name it has no node for. A REST write gets the same status and also carries `Router-Write-Outcome: not_sent`.
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked, the request fails the same way, and no other node is tried. If it is busy, the request also fails at once, with `Selected provider cannot be retried`. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A name the router has no node for gets `400` and `Selected provider is not configured`. On REST these replies are the router's [error object](../../interfaces/rest.md#replies-the-router-writes): `500` with `PROVIDER_UNAVAILABLE` for a pin it cannot use, and `400` with `REQUEST_REFUSED` for a name it has no node for. A REST write gets the same status and also carries `Router-Write-Outcome: not_sent`.
 
 What happens once the named primary is asked depends on the headers:
 

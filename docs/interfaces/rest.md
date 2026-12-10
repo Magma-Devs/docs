@@ -211,15 +211,35 @@ A REST write reply carries no `Router-Write-Outcome` header.
 
 ## Replies the router writes
 
-| Case | Status | Body |
-| --- | --- | --- |
-| A method the chain's spec does not declare | `501` | `{"code":12,"message":"Not Implemented","details":[]}`. On Aptos mainnet (`APT1`): `{"message":"not found","error_code":"web_framework_error","vm_error_code":null}` |
-| No node answered | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <kind>"}`, where `<kind>` names the failure, such as `connection refused` or `DNS lookup failed`, and no address. Or `no answer from upstream within <timeout>` for a timeout |
-| A write that no node accepted and one of them may have run | `500` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"transaction status unclear: <reason>; ...\"}"}` |
-| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the router does not have | `400` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"Selected provider is not configured\"}"}` |
-| Any other refusal or router failure | `500` | `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}` |
+When the router answers a REST request itself, the body is one JSON object:
 
-`Error_GUID` matches the `Router-Guid` header.
+```json
+{"error":{"code":"NO_PROVIDER_ANSWER","message":"No provider answered this request.","data":{"router_error":"NO_PROVIDER_ANSWER","guid":"7715794963569727594"}}}
+```
+
+- `error.code` and `error.data.router_error` name the router error. The names are the ones JSON-RPC uses.
+- `error.data.guid` is the request id, the same value as the `Router-Guid` header. Every reply the router writes carries that header, a request it refused before asking any node included.
+- `error.message` is one sentence. It names no node, address or connection error. The router's log line carries the cause under the same request id.
+
+| Situation | HTTP status | `error.code` and sentence |
+|---|---|---|
+| a method the path is not served with, `DELETE` included | `405`, with `Allow` naming the methods the path is served with | `REQUEST_REFUSED` |
+| `HEAD` of a path the chain serves with `GET` | the `GET`'s status and headers, with no body | none: the router sends the node a `GET` and returns its answer without the body. A path the chain's spec lists with a `HEAD` of its own is sent as a `HEAD` |
+| any method on a path the chain serves with no method | `400` | `REQUEST_REFUSED`, `This path is not served.` |
+| a request the router refuses for what it says: a body over the size limit, a header block over the read buffer, an API the chain's spec switches off, a path that cannot be read, a `router-select-provider` name the router has no node for, only one of the two cross-validation headers or a bad value, a `router-providers-block` that excludes every node that could serve the request | `400` | `REQUEST_REFUSED` |
+| the pinned node cannot be asked | `500` | `PROVIDER_UNAVAILABLE`, `The selected provider cannot be asked.` |
+| no node can serve the request: none is left in the pool, or every node is switched off or too far behind the chain tip | `503` | `NO_PROVIDERS`, `No provider can serve this request.` |
+| every node refused or dropped the connection, or no node gave an answer the router could pass back | `502` | `NO_PROVIDER_ANSWER`, `No provider answered this request.` |
+| no node answered before the budget ended | `504` | `NO_PROVIDER_ANSWER`, `No provider answered this request within <timeout>.` |
+| anything else, a failure the router did not expect | `500` | `ROUTER_FAULT`, `The router could not complete this request.` |
+
+This describes routers built after v1.8.0. Up to v1.8.0, a method the chain's spec does
+not declare gets `501`, and `DELETE` gets `204`. When no node answered, the reply is `502`,
+or `504` for a timeout, with `{"error":"no answer from upstream: <kind>"}`. Every other
+reply the router writes is `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}`, where
+`Error_GUID` matches the `Router-Guid` header: `400` for a `router-select-provider` name
+the router has no node for, and `500` for any other refusal or router failure, a write's
+`transaction status unclear` included.
 
 ## Example requests and replies
 
