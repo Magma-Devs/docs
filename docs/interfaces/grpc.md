@@ -17,9 +17,8 @@ sends itself.
 | --- | --- |
 | A unary call to any service and method | Forwards your request bytes unchanged to a node on the same method path. Bytes that are not a valid protobuf message are refused with `INVALID_ARGUMENT`, and no node is asked. |
 | A call to a method the chain's spec does not list | Forwards it anyway. If that node refuses it, for example with `UNIMPLEMENTED`, the refusal is the answer and no other node is asked. |
-| A method the chain's spec switches off | Refused with `UNIMPLEMENTED`, `The router does not serve this method`. No node is asked. |
+| A method the chain's spec switches off (`"enabled": false`) | Refused with `UNIMPLEMENTED`, `The router does not serve this method`. No node is asked. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | A method the chain's spec marks as a write, for example `cosmos.tx.v1beta1.Service/BroadcastTx` | Sends it to several nodes at once. See [Writes](#writes). |
-| A method the chain's spec switches off (`"enabled": false`) | Refused with `UNIMPLEMENTED` before any node is asked. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | A server-streaming call to a method the chain's spec declares as a subscription | Opens a stream. See [Streaming](#streaming). |
 | Any other server-streaming call | Refused with `UNIMPLEMENTED`. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | A client-streaming or two-way-streaming call | Refused with `UNIMPLEMENTED`. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
