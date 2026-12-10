@@ -188,7 +188,11 @@ The flag name and the `disabled` sentinel value are defined in
     - `function` - the RPC method or REST path the relay called. The latency
       histograms and relay counters carry it. It has the same values as `method`;
       `sum by (...)` over it gives the aggregate. Requests to methods outside the
-      spec appear as `Default-<method>`.
+      spec appear as `Default-<method>`. On REST, where that name is the request's
+      path, a path segment of 16 or more characters reads `{}` in both labels
+      unless the chain's spec names that word in one of its paths, for example
+      `Default-/v1/accounts/{}/transactions`, so an address or a hash in a path does
+      not become a label value of its own (routers built after v1.8.0).
 - **Boolean gauges** encode `1 = true / healthy / present`, `0 = false / unhealthy / absent`.
   The exception is `smartrouter_csm_provider_blocked`, where `1` means the upstream is out of
   rotation.
@@ -311,8 +315,11 @@ Labels:
   a node url can carry an api key anywhere in it. To find which configured url a fingerprint
   names, hash each candidate as the router dials it: `printf '%s' 'https://node.example/key' | sha256sum | cut -c1-8` (`shasum -a 256` on macOS).
   When the series has an `internal_path` and the configured url neither sets `internal-path` nor
-  already ends with that path, the router dials the url with the path appended
-  (`https://node.example/key/v2`): hash that.
+  already ends with that path, the router dials the url with the path joined under the url's
+  own path, before its query (`https://node.example/key/v2`, or
+  `https://node.example/key/v2?network=mainnet` for `https://node.example/key?network=mainnet`):
+  hash that. Up to v1.8.0 the path was appended to the url as text, after its query or its
+  trailing slash, so such a url's fingerprint changes after an upgrade.
 - `internal_path` is the spec path the url serves (`/v2`), empty for the root.
 
 Websocket urls and urls not in the provider configuration get no `rpc_endpoint_url_latest_block`, `rpc_endpoint_url_answered_until_seconds` or `rpc_endpoint_url_relays_serviced_total` series, and a url whose
