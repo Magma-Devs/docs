@@ -373,7 +373,7 @@ When the router speaks for itself, you get one of these statuses.
 
 | Status | When |
 | --- | --- |
-| `INVALID_ARGUMENT` (3), with one fixed sentence | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
+| `INVALID_ARGUMENT` (3), with one fixed sentence | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured.`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
 | `UNIMPLEMENTED` (12), `The router does not serve this method` | The chain's spec switches the method off |
 | `UNIMPLEMENTED` (12), `The router does not serve this gRPC call type: ...` | A call the router does not serve. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | `UNIMPLEMENTED` (12), `The request was not sent: no provider asked describes this method` | A JSON request, and every node the router asked says it does not describe the method. No node received it. |
@@ -506,5 +506,5 @@ grpcurl -plaintext -H 'router-select-provider: no-such-node' \
 ```text
 ERROR:
   Code: InvalidArgument
-  Message: Selected provider is not configured
+  Message: Selected provider is not configured.
 ```
