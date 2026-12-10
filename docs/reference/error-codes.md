@@ -205,7 +205,8 @@ have run it, so when no node accepts the write, the caller gets the router's `50
 #### A 2xx that is not JSON
 
 Any 2xx body is the node's answer, unless the chain's spec opts in by declaring
-`plain_text` in its `errors` section. On such a chain, a read's 2xx whose body is not
+`plain_text` in its `errors` section. Only the specs bundled in the router's image opt a
+chain in: a spec the router loads from another source does not. On such a chain, a read's 2xx whose body is not
 valid JSON (an HTML page, plain text, an empty body) is not the node's answer:
 `NODE_BAD_GATEWAY`, and another node is asked. The methods the list names keep any body
 as their answer. A 204, a 205 and a reply to a `HEAD` are never read this way, because
