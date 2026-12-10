@@ -310,10 +310,20 @@ Labels:
 - `url` is the first 8 hex digits of the node url's sha256, and nothing of the url itself, since
   a node url can carry an api key anywhere in it. To find which configured url a fingerprint
   names, hash each candidate as the router dials it: `printf '%s' 'https://node.example/key' | sha256sum | cut -c1-8` (`shasum -a 256` on macOS).
-  When the series has an `internal_path` and the configured url neither sets `internal-path` nor
-  already ends with that path, the router dials the url with the path appended
-  (`https://node.example/key/v2`): hash that.
-- `internal_path` is the spec path the url serves (`/v2`), empty for the root.
+  When the series has an `internal_path` and the configured url sets no `internal-path`, the
+  router dials the url with that path put under the url's own path and the url's query after
+  it: hash `https://node.example/key/v2` for `https://node.example/key`, and
+  `https://node.example/key/v2?network=main` for `https://node.example/key?network=main`. A url
+  whose own path already ends in that path is dialed as written, a query or one trailing slash
+  after the path included: hash it as it is. See
+  [`internal-path`](../configuration/config-file.md#internal-path-the-url-for-each-path-of-the-spec).
+  Up to v1.8.0, the router appends the path to the url's text, unless that text already ends in
+  the path: hash `https://node.example/key?network=main/v2`.
+- `internal_path` is the spec path the url serves (`/v2`), empty for the root. A url with no
+  `internal-path` whose own path ends in a spec path serves that path as it stands, and the root
+  too on a chain whose spec has root APIs. Its series are kept per url, so it has one set, and
+  they carry the path. Up to v1.8.0, a query or a trailing slash after the path stops the url
+  from serving that path as it stands, so on a chain with root APIs its series carry `""`.
 
 Websocket urls and urls not in the provider configuration get no `rpc_endpoint_url_latest_block`, `rpc_endpoint_url_answered_until_seconds` or `rpc_endpoint_url_relays_serviced_total` series, and a url whose
 tracker is removed loses its series.
