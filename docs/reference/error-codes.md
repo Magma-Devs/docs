@@ -497,8 +497,8 @@ node refuses, the caller gets the first refusal unchanged, with HTTP 200 and
 non-retryable and is **not** charged against the node that sent it: it is about the
 transaction or the chain, not the node's health. On REST, a refusal such as an account
 sequence mismatch that comes back while another node's copy may have run (that node
-answered a `5xx`, a `429` or a `409`, or never answered) gives the caller `OUTCOME_UNKNOWN`
-instead, because that copy may hold the transaction. A node that answers it already holds
+answered a `5xx`, a `429` or a `409`, for example, or never answered) gives the caller
+`OUTCOME_UNKNOWN` instead, because that copy may hold the transaction. A node that answers it already holds
 the transaction (code 19) is passed back as before, even beside another node's `5xx`. See
 [What the caller gets on REST](../configuration/failover/backup.md#on-rest). This is so on
 routers built after v1.8.0.
