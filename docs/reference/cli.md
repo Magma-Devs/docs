@@ -35,6 +35,7 @@ smartrouter <config.yml> --use-static-spec specs/ [flags...]
 | `--use-static-spec` | - | Required: load specs from a file, a directory, or a remote GitHub/GitLab URL. You can repeat the flag. For the same chain id, later sources override earlier ones. |
 | `--github-token` | - | GitHub PAT for private spec repos or higher rate limits. |
 | `--gitlab-token` | - | GitLab PAT for private spec repos. |
+| `--spec-error-rows-stage` | `shadow` | Which replies a chain's spec error rows decide: `shadow` only counts them beside the router's built-in rows, `reads` lets them decide reads, and `all` lets them decide reads and writes. The rows come from the lava-specs version `--use-static-spec` loads. See [When a chain's rows decide](error-codes.md#when-a-chains-rows-decide). |
 
 ## RPC node selection (QoS)
 

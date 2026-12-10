@@ -11,7 +11,7 @@ For the next attempt, the pool holds only nodes that have not already failed for
 
 ## What's retryable
 
-The error classifier ([`protocol/common/error_classifier.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_classifier.go)) gives every failure a coded classification, and each code carries a **retryable** flag ([`protocol/common/error_codes.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go)). This flag is the main signal. A non-retryable classification stops retries at once for *every* terminal error: connection failures, malformed requests and chain-level rejections alike.
+The error classifier ([`protocol/common/error_classifier.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_classifier.go)) gives every failure a coded classification, and each code carries a **retryable** flag: a router code's is in [`protocol/common/error_codes.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go), and a verdict a chain defines in its lava-specs spec takes the flag of its class (see [Verdicts a chain defines](../../reference/error-codes.md#verdicts-a-chain-defines)). This flag is the main signal. A non-retryable classification stops retries at once for *every* terminal error: connection failures, malformed requests and chain-level rejections alike.
 
 | Layer | Examples | Behaviour |
 |---|---|---|
