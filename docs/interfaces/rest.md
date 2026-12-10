@@ -45,6 +45,13 @@ software, such as the Cosmos gateway or the Substrate sidecar, is read on the ch
 run it. *Counts against the node* means the reply is evidence that the node is broken: the
 node is marked unhealthy and its consecutive-failure count goes up (see
 [`--bench-after`](../reference/cli.md#retry-timeout-failover)).
+On a read, a reply that counts against the node and whose body is a JSON object is counted
+only once another node answers the same request, and not at all when no node does. A read
+whose every error is such a reply can make one more attempt past the retry limit, its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). A `502`, `504`,
+`522` or `524`, or a status in the *Any other 5xx* row, is counted at once, whatever the
+body, and leads to no deciding attempt. Up to v1.8.0 a reply that counts against the node was
+counted at once, and the read stopped at the limit.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |

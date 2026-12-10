@@ -30,7 +30,7 @@ The router decides archive routing once, before the first attempt, from the bloc
 
 | Limit | Value | Notes |
 |---|---|---|
-| Error-retry limit | `--set-relay-retry-limit` (default `3`) | Errors tolerated before the relay gives up. `0` turns retries off completely. This is the setting you tune. It also bounds a new subscription's failover: at most this many more upstreams after the first. An upstream whose connection pool in the router has no room is passed without using up a retry. |
+| Error-retry limit | `--set-relay-retry-limit` (default `3`) | Errors tolerated before the relay gives up. `0` turns retries off, except for a read's deciding attempt (below). This is the setting you tune. It also bounds a new subscription's failover: at most this many more upstreams after the first. An upstream whose connection pool in the router has no room is passed without using up a retry. |
 | Hard attempt ceiling | `10` | Hardcoded constant `MaximumNumberOfTickerRelayRetries`. It is an upper bound on *total* attempts, including ticker-driven [hedges](hedge.md). It is separate from the error-retry limit and is not available as a flag. |
 | Overall budget | `--default-processing-timeout` (default `30s`) | Ends retries even if attempts remain. |
 | Per-attempt window | `--min-relay-timeout` floor, or `router-relay-timeout` header | When the window passes, the next node is tried in parallel, and the attempt in flight keeps running. See [Timeout](timeout.md). |
@@ -39,11 +39,13 @@ The cap you control is `--set-relay-retry-limit`. The error-retry path stops whe
 that limit: with limit L, the (L+1)th error stops error retries. With the default 3, that is the first attempt plus up to three retries, subject to the pool and overall budget. Hedges can still add attempts. The hardcoded `10` is only the ceiling that the
 ticker/hedge path can reach. Most relays stop much sooner.
 
+A read goes one attempt past these limits when every error it got is a fault in the node's own error document, such as a JSON-RPC `-32603` error object. Where a limit would stop it, it makes one [deciding attempt](backup.md#the-deciding-attempt) instead, to a backup first, if a node it has not asked could take it. This holds at `--set-relay-retry-limit 0` too. Up to v1.8.0 such a read stopped at the limit.
+
 ## Turning retries down or off
 
 Retries are on by default and tolerate `--set-relay-retry-limit` errors (default 3). To change this, set the flag:
 
-- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A new WebSocket or gRPC subscription then asks one upstream. It passes over only upstreams whose connection pool in the router has no room ([details](backup.md#websocket-and-grpc-subscriptions)).
+- `--set-relay-retry-limit 0` - **disable retries**. The first error is returned immediately. A read whose first error is a fault in the node's own error document is the exception: it can still make its [deciding attempt](backup.md#the-deciding-attempt). A new WebSocket or gRPC subscription then asks one upstream. It passes over only upstreams whose connection pool in the router has no room ([details](backup.md#websocket-and-grpc-subscriptions)).
 - `--set-relay-retry-limit 5` - tolerate more errors before giving up.
 
 This is a global startup flag, not a per-relay control. No per-request header turns off retry for a single call.
