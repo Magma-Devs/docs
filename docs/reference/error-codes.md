@@ -17,7 +17,9 @@ to rotate to another node.
     Smart Router is a transparent hop. When a node answers with an error, your client
     receives that **original** error: the same JSON-RPC / HTTP / gRPC error you would get
     from the node directly. The router only removes secrets, such as an API key, from it.
-    On gRPC only the status code and message pass. Router error
+    On gRPC that is the status code, the message and the status details, and on
+    `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED` the router also masks
+    its own account in the details. Router error
     codes appear in the router's **logs** and in the
     [`smartrouter_errors_total`](metrics.md#classified-errors-smartrouter_errors_)
     metric. Use this page to read those logs and metrics. The router writes a reply

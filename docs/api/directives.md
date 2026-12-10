@@ -73,13 +73,16 @@ health check, or to compare two nodes on the same query. If the node is unreacha
 request fails with an error instead of returning a cached answer. Do not add
 `router-select-provider-allow-retry` to such a check: with it, a retry can go to another node.
 
-!!! note "A pinned write goes to the pinned node only"
+!!! note "A pinned write goes to one node only"
     A write, such as `eth_sendRawTransaction`, is normally sent to every node at once, so one
     node dropping the transaction does not lose it. A pin means "only this node" for reads and
     writes alike: a write that carries `router-select-provider` (or [`router-stickiness`](#keep-a-session-on-one-node))
-    is sent to the pinned node only and gives up that broadcast. The reply's
+    is sent to one node only and gives up that broadcast. The reply's
     [`router-fast-tx-participants`](#response-headers) header names the nodes that received the write.
-    To keep the broadcast, send writes without a pin.
+    To keep the broadcast, send writes without a pin. With `router-select-provider-allow-retry: true`,
+    a write whose named node has no URL for its method goes to the rest of the pool and is
+    broadcast as usual. Routers up to v1.7.6 refuse such a write even with that header, so it
+    reaches no node.
 
 ## Keep a session on one node
 
@@ -104,7 +107,9 @@ curl -X POST http://127.0.0.1:3360 \
   -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
 ```
 
-To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node cannot serve a request, the request fails. No other node serves it. A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)). See [Sticky sessions](../configuration/sticky-sessions.md) for the full behaviour and limits.
+To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node is busy or too far behind the chain head, the request fails. No other node serves it. Within one replica, a node taken out of rotation by health checks is replaced (see [Sticky sessions](../configuration/sticky-sessions.md#what-happens-when-the-session-cannot-be-honoured)). A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)).
+
+One case is decided by configuration: a request for a method the chosen node has no URL for (a node URL [`methods`](../configuration/config-file.md#methods-restricting-a-url-to-some-methods) list) is served by another node, picked for that request alone, and the session keeps its node. See [Sticky sessions](../configuration/sticky-sessions.md#a-method-the-sessions-node-has-no-url-for) for the full behaviour, its limits, and what routers up to v1.7.6 do.
 
 ## Force a cache refresh
 
