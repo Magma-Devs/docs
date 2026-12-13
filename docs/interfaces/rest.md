@@ -50,11 +50,13 @@ node is marked unhealthy and its consecutive-failure count goes up (see
 | --- | --- | --- | --- |
 | Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
 | Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
-| Body says the block is beyond the node's head: `Specified block number is larger than the current largest block` (Substrate sidecar), `requested block height is bigger then the chain length` (Cosmos), or a 400 with `unknown block` (EOS) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| Body says the block is beyond the node's head: `Specified block number is larger than the current largest block` (Substrate sidecar) or `requested block height is bigger then the chain length` (Cosmos) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (read on EVM-family chains and on chains with no family). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `is not available, lowest height` (Cosmos, pruned height) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
 | 500 with `unable to retrieve header and parent` (Substrate sidecar, unknown block) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
 | 500 with `decoding bech32 failed` (Cosmos, malformed address) | `USER_INVALID_PARAMS` (4003) | No | No |
+| 500 answering a transaction search by events with the node's reason the query could not be read: it is too long, does not parse or compile, or names a `tx.hash` that is not hex (Cosmos) | `USER_INVALID_PARAMS` (4003) | No | No |
 | 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (Cosmos, the node's transaction index is off) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
 | 500 with `could not find validator set for height #<N>` (Cosmos, the node does not hold that height's validator set) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
 | 507 with `error_code` `mempool_is_full` (Aptos, transaction submit) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
@@ -126,6 +128,10 @@ in the table above or a Cosmos `account sequence mismatch`, is the node's answer
 not count against the node and does not lower its availability score. Any other 500 is
 `NODE_INTERNAL_ERROR` and counts against the node. A broken node that answers 500 with an
 empty or HTML body is still taken out of rotation.
+
+Up to v1.8.0, a 400 with `unknown block` anywhere in its message is `CHAIN_BLOCK_NOT_FOUND`,
+and a transaction search's 500 that names a query the node could not read is
+`NODE_INTERNAL_ERROR`: asked of another node and counted against this one.
 
 ## Writes are not retried
 
