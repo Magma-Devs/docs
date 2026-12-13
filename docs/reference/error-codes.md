@@ -134,9 +134,12 @@ landed run right after connection failures, ahead of step 2.
 where they act.
 
 A chain's rows come from the lava-specs version the router loads with
-[`--use-static-spec`](cli.md#specs), pinned to a tag or a commit. To change a chain's
-rows, point `--use-static-spec` at another tag or commit and restart the router. That is
-a settings change, not a router release.
+[`--use-static-spec`](cli.md#specs), pinned to a full commit, as in
+`https://github.com/magma-devs/lava-specs/tree/<commit>/`. Pin only a commit that
+lava-specs `main` contains. A branch or a tag loads, but its rows are only counted. If the
+router loads more than one source, every one must be pinned, or no chain's rows decide.
+To change a chain's rows, point `--use-static-spec` at another commit and restart the
+router. That is a settings change, not a router release.
 
 !!! note "v1.8.0"
     In v1.8.0, the first release with `--spec-error-rows-stage`, only the rows of the
@@ -150,10 +153,11 @@ and each reply on which the chain's rows and the router's chain-specific rows di
 in `smartrouter_spec_error_rows_mismatch_total`. A reply that steps 1 to 3 decide is in
 neither. The comparison covers chains of the Solana, Bitcoin, NEAR, Starknet, XRP and
 Cosmos SDK families. On a chain of any other family, every reply a chain's row reads is
-a mismatch (`spec_only`). Move a router to `reads` only after the mismatch counter has
-shown none on reads for 7 days, and to `all` only after it has shown none on writes for
-30 days. Each window counts one spec version: after moving to another tag or commit,
-start it again.
+counted as a mismatch of kind `spec_only`, with nothing to compare it with. Move a router
+to `reads` only after the mismatch counter has shown none on reads for 7 days, and to
+`all` only after it has shown none on writes for 7 days, leaving out those `spec_only`
+mismatches. Each window counts one spec version: after moving to another commit, start
+it again.
 
 ### Verdicts a chain defines
 
