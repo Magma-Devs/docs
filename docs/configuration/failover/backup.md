@@ -102,7 +102,7 @@ Because the tier is chosen per request, traffic returns to a primary as soon as 
 | it was behind the tip | when its block moves forward |
 | it failed a spec check | when a retry finds the checks it failed passing. The first retry comes 30 seconds after the failure, and the wait doubles on each failed retry, up to 15 minutes (`--verification-retry-delay`, `--verification-retry-max-delay`). See [Spec verification failures](../../reference/metrics.md#spec-verification-failures) |
 
-At each epoch boundary (`--epoch-duration`, default `15m`) the router re-checks every node. A blocked node is let back in only when its probe passes.
+Each chain also re-checks every node in a full verification pass on its own schedule (`--verifications-interval`, default `15m`, plus up to `--verifications-jitter`, default `2m`), independent of epoch boundaries. A blocked node is let back in only when its probe passes.
 
 Among backups, the [node selection](../projects/selection-policies.md) optimizer picks one per attempt, so a retry asks a different backup. While the primaries are healthy, backups get no client traffic. The exceptions are writes with `--stateful-to-backup` and [read-your-writes](#cache-and-read-your-writes) reads. The prober still checks backups in the background.
 
@@ -249,7 +249,7 @@ Declare `archive` (and `debug`, `trace`) only on the backup's URL, as in [Method
 | `Router-Provider-Address` on a reply | the node that answered. Compare it with your backup names |
 | `rpc_endpoint_total_relays_serviced{endpoint_id="<backup name>"}` | requests each backup served |
 | `smartrouter_csm_blocked_providers` | how many primaries are blocked. When it reaches your primary count, the backups carry the traffic |
-| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup, at each epoch and at each verification retry, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
+| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup, at each full verification pass and at each verification retry, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
 | `smartrouter_provider_verification_failed{tier="backup"}` | which backup is failing which check right now, and what it lost: an add-on (`scope="service"`), a node url (`scope="url"`) or the whole backup (`scope="provider"`). See [Spec verification failures](../../reference/metrics.md#spec-verification-failures) |
 | `smartrouter health <config> --include-backup` | whether each backup URL and add-on passes its checks |
 

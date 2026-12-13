@@ -362,16 +362,20 @@ counted by the two totals, so the count of upstreams at `1` can exceed their sum
 | `smartrouter_endpoint_serving_tier` | Gauge | `spec`, `apiInterface` | Which upstreams the router has registered to serve: `2` at least one primary, `1` only backups, `0` none, so the chain is dark. |
 
 It moves when an upstream is taken out or comes back after its spec checks: at startup, at
-an epoch, or at a verification retry. An upstream that was serving is taken out at the second
-failing run in a row, usually the retry about 30 seconds after the epoch that first found it
-failing (see [Spec verification failures](#spec-verification-failures)). It does not follow
+a full verification pass, or at a verification retry. An upstream that was serving is taken out
+at the second failing run in a row, usually the retry about 30 seconds after the full pass that
+first found it failing (see [Spec verification failures](#spec-verification-failures)). It does not follow
 rotation: it stays `2` while blocked primaries leave every request to the backups. Watch
 [`smartrouter_csm_blocked_providers`](#upstream-rotation) for that.
 
 #### Spec verification failures
 
-At startup and at each epoch, the router runs the chain spec's checks against every upstream:
-the chain id, how much history the node keeps, each add-on, and so on. A failed check costs only
+At startup and at each full verification pass, the router runs the chain spec's checks against
+every upstream: the chain id, how much history the node keeps, each add-on, and so on. A full
+pass runs on each chain's own schedule, independent of epochs:
+[`--verifications-interval`](cli.md#lifecycle-health) (default `15m`) plus up to
+[`--verifications-jitter`](cli.md#lifecycle-health) (default `2m`) after the previous pass ends.
+The first one comes 2 to 17 minutes after startup with the defaults. A failed check costs only
 what the spec says it covers. These two series show what is switched off, and why.
 
 Each check in the spec has a severity, which says what its failure costs:
@@ -414,7 +418,7 @@ the router logs a warning that names it.
 | `rate-limited` | The upstream has been out since startup, and so far it has only answered with rate limits. The gauge shows it, the counter never does. |
 | `unknown` | No check is named for the failure: the upstream is out of rotation with no check on record, or a url was refused for a reason no check names, such as a `standalone-addons` url left with nothing to serve. |
 
-**Retries.** A failed check is retried without waiting for the next epoch:
+**Retries.** A failed check is retried without waiting for the next full pass:
 
 - The first retry comes [`--verification-retry-delay`](cli.md#lifecycle-health) (default `30s`)
   after the run that found the check failing. Each retry that still finds it failing doubles
@@ -425,30 +429,31 @@ the router logs a warning that names it.
 - Each failing check has its own schedule. A retry runs only the checks that are due, on each
   node url that failed them, and keeps every other result from the run before. With `debug` and
   `archive` both failing, each is retried on its own schedule, and the checks that pass, such
-  as the chain id, are not run again before the next epoch. A url the router could not connect
+  as the chain id, are not run again before the next full pass. A url the router could not connect
   to is retried by its dial alone: that url alone is dialed and checked again, and the
   upstream's other urls keep their results. So is a url a run left out while the upstream's
   rate-limit hold-off lasted. Any other failure no single check owns is retried with every
   check of the upstream.
-- The epoch re-check still runs every check, and counts as a retry for each check it finds
-  failing. So at the longest wait, a failing check runs about once an epoch.
+- The full pass still runs every check, and counts as a retry for each check it finds
+  failing. So at the longest wait, a failing check runs about once per full-pass interval.
 - While a chain has nothing serving, every upstream out of rotation is retried with all its
   checks, from 2 seconds, doubling up to 3 minutes.
 - A `Warning` check and an add-on name the spec does not define get no retry of their own: the
-  epoch checks them again. A missing websocket url is not retried at all.
+  next full pass checks them again. A missing websocket url is not retried at all.
 
 When a series appears and when it clears:
 
 - **At startup**, a failure is published as soon as the check fails.
 - **An add-on or extension** is switched off at its first failed run. **A node url or an
   upstream that was serving** is taken out only after two runs in a row find it failing: the
-  first, then the retry of what failed, about 30 seconds later, or the epoch if it comes first.
+  first, then the retry of what failed, about 30 seconds later, or the next full pass if it comes
+  first.
   A retry that keeps the failing result without running that check again does not count, and
   neither does a run whose failing checks ran out of time before they started (`not-run`). The
   counter shows both runs. The gauge shows the failure from the second run on.
-- **A series clears** at the first retry or epoch that finds the check passing. After the node
-  recovers, that takes at most the check's current wait: in a long outage,
-  `--verification-retry-max-delay` plus up to 20%, or less when the next epoch comes first.
+- **A series clears** at the first retry or full pass that finds the check passing. After the
+  node recovers, that takes at most the check's current wait: in a long outage,
+  `--verification-retry-max-delay` plus up to 20%, or less when the next full pass comes first.
 - **An upstream that moves to another check** in the same `scope` and `service` keeps its start
   time. A node that first refused connections and then returned the wrong chain id has one
   failure, not two.
@@ -473,8 +478,9 @@ sum by (spec, apiInterface, provider, check) (
 The first query takes the earliest start across checks, so a failure that moves to another
 check keeps its start and does not reset an alert. The value already holds the start time, so
 an alert on it needs no `for`. Keep the threshold above `--verification-retry-max-delay` plus
-20%, or above one epoch if that is shorter (15 minutes by default): a recovered upstream keeps
-its series until its next retry or epoch passes.
+20%, or above `--verifications-interval` plus `--verifications-jitter` if that is shorter
+(17 minutes by default): a recovered upstream keeps its series until its next retry or full
+pass.
 `scope!="none"` leaves out `Warning` checks, which switch nothing off.
 
 ##### The websocket as its own part
