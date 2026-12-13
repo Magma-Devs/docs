@@ -167,6 +167,12 @@ interface (see [Writes on every interface](index.md#writes-on-every-interface)).
 
 - The first node that accepts the write answers you. The router keeps delivering it to
   the other nodes for up to 5 seconds after that.
+- An EVM transaction send (`eth_sendRawTransaction` or a variant, sent alone) is accepted
+  when a node serves it or answers `already known` inside HTTP 200, whatever the other
+  nodes answered. You get the serving node's answer, or else the first `already known`
+  answer, with `Router-Write-Outcome: accepted` and, when the router has the hash,
+  `Router-Tx-Hash`. See
+  [A write a node holds is accepted](../configuration/failover/backup.md#a-write-a-node-holds-is-accepted).
 - Each node gets the write once. It is never sent again, even when every node answered
   with a rate limit.
 - A node error that arrives after another node accepted the write does not count against
