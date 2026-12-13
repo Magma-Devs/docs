@@ -40,8 +40,8 @@ A 2xx reply is a node error in these cases:
 - A write answered with an HTML page, such as a CDN or WAF page in front of the node.
 - On java-tron's HTTP API (paths under `/wallet/`, `/walletsolidity/` and `/walletpbft/`):
   a body whose only member is `Error`, and a broadcast the node refused.
-- On a chain whose spec declares `plain_text`, a read whose body is not valid JSON (see
-  [A 2xx that is not JSON](#a-2xx-that-is-not-json)).
+- On a chain whose spec declares `plain_text`, a read or a write whose body is not valid
+  JSON, unless the list names its method (see [A 2xx that is not JSON](#a-2xx-that-is-not-json)).
 
 The rules run from specific to general. A body that names what went wrong is matched
 first, whatever the status, except that a read's 401, 402 or 403 is decided by its status
@@ -93,8 +93,8 @@ follows any redirect, a write's included.
 | 422 | `USER_INVALID_PARAMS` (4003) | No | No |
 | 413 | `USER_REQUEST_TOO_LARGE` (4006) | No | No |
 | Any other 4xx (418, 421, ...), or a reply no rule above reads | `NODE_UNRECOGNIZED_ERROR` (2020); on a write, `UNKNOWN_ERROR` (0) | Yes | No |
-| 3xx | A read follows a redirect within the node url's own site (see [Redirects](#redirects)). One it does not follow ends the attempt with no answer: `NODE_URL_REFUSED` (2021) | Yes | Yes, once another node answered the same request |
-| 2xx whose body is not valid JSON, on a chain that declares `plain_text` (see [A 2xx that is not JSON](#a-2xx-that-is-not-json)) | `NODE_BAD_GATEWAY` (2015) | Yes | Yes, once another node answered the same request |
+| 3xx | A read follows a redirect within the node url's own site (see [Redirects](#redirects)). One it does not follow ends the attempt with no answer: `NODE_URL_REFUSED` (2021) | Yes | On a read, yes, once another node answered the same request. On a write, or a broadcast the spec does not list, yes, at once |
+| A read's 2xx whose body is not valid JSON, on a chain that declares `plain_text` (see [A 2xx that is not JSON](#a-2xx-that-is-not-json)) | `NODE_BAD_GATEWAY` (2015) | Yes | Yes, once another node answered the same request |
 
 The codes are explained in [Error codes](../reference/error-codes.md).
 
@@ -121,7 +121,8 @@ resend the identical method and body, so the node they point to answers for the 
 write never follows a 301, 302 or 303, which would turn it into a `GET` without its body,
 nor a redirect to another site. The node that sent such a redirect had the write and may
 have run it, so when no node accepts the write, the caller gets the router's `500` with
-`OUTCOME_UNKNOWN`, not a `502`. What the write's reply means is in
+`OUTCOME_UNKNOWN`, not a `502`, and the redirect counts against the node at once. What the
+write's reply means is in
 [What the caller gets on REST](../configuration/failover/backup.md#on-rest).
 
 ### A 2xx that is not JSON
@@ -135,8 +136,15 @@ keep any body as their answer. A 204, a 205 and a reply to a `HEAD` are never re
 way, because they have no body by design. A chain whose spec declares nothing keeps every
 2xx body as its answer.
 
-A redirect not followed and a 2xx that is not JSON count against the node's
-consecutive-failure count only once another node answered the same request.
+On a chain that declares `plain_text`, a write's 2xx whose body is not valid JSON is not the
+node's answer either, unless the list names the write. It does not count against the node, because the write may
+have run: when no node accepts the write, the caller gets the router's `500` with
+`OUTCOME_UNKNOWN` (see [What the caller gets on REST](../configuration/failover/backup.md#on-rest)).
+A broadcast the spec does not list keeps any 2xx body as its answer.
+
+On a read, a redirect not followed and a 2xx that is not JSON count against the node's
+consecutive-failure count only once another node answered the same request. On a write, or
+a broadcast the spec does not list, a redirect not followed counts at once.
 
 ## Statuses the router retries on another node
 
