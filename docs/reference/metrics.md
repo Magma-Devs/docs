@@ -772,14 +772,19 @@ counts began again from `0`.
 
 ### Classified errors - `smartrouter_errors_*`
 
-These metrics are defined in [`error_metrics.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/error_metrics.go).
-The `error_name` and `error_category` labels come from the classifier registry, or, for a
-verdict a chain defines, from its spec row. See [Error codes](error-codes.md) for the full
-set of names and their retryability. A name a chain defines can carry a different
-`retryable` value per `chain_id`.
+These metrics are defined in [`error_metrics.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/error_metrics.go)
+and [`spec_rows_metrics.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/spec_rows_metrics.go),
+and `smartrouter_spec_write_rows` in
+[`smartrouter_metrics_manager.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/metrics/smartrouter_metrics_manager.go).
+The `error_name` label comes from the classifier registry, or, for a verdict a chain
+defines, from its spec row. See [Error codes](error-codes.md) for the full set of names and
+their retryability. A verdict a chain defines has `error_category` `external`, and its
+`retryable` comes from its class, so one such name can carry a different `retryable` value
+per `chain_id`. Where a metric here has `chain_id`, its `spec` label repeats it.
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_errors_total` | Counter | `error_name`, `error_category`, `retryable`, `chain_id` | Errors classified by name, category, retryability, and chain. |
-| `smartrouter_spec_error_rows_hits_total` | Counter | `chain_id`, `apiInterface`, `row_id`, `scope` | Node errors a chain's spec row read, per row, at every [stage](error-codes.md#when-a-chains-rows-decide). `scope` is `read` or `write`. |
-| `smartrouter_spec_error_rows_mismatch_total` | Counter | `chain_id`, `apiInterface`, `kind`, `row_id`, `code_error`, `spec_error`, `scope` | Node errors on which the chain's spec rows and the router's built-in chain-specific rows disagree. `kind`: `differ` (both read it, with different verdicts, `code_error` and `spec_error`), `code_only` (only a built-in row read it), `spec_only` (only a spec row read it). The stage moves on only after a window with none. |
+| `smartrouter_errors_total` | Counter | `error_name`, `error_category`, `retryable`, `chain_id`, `apiInterface`, `source`, `spec` | Errors classified by name, category, retryability, chain and interface: one per failed attempt and one per node error reply. `source` says who sent the attempt: `client`; `boot`, `probe` or `reverify` for the router's own checks; `subscription` for a subscribe the node refused or an error frame on an open subscription. `source="request"` is not an attempt: a client request whose attempts all failed, counted once more under one of their verdicts. |
+| `smartrouter_spec_error_rows_hits_total` | Counter | `chain_id`, `apiInterface`, `row_id`, `scope`, `spec` | Node errors a chain's spec row read, per row, at every [stage](error-codes.md#when-a-chains-rows-decide). A reply that a step ahead of the chain's rows decides is not counted. `scope` is `read` or `write`. |
+| `smartrouter_spec_error_rows_mismatch_total` | Counter | `chain_id`, `apiInterface`, `kind`, `row_id`, `code_error`, `spec_error`, `scope`, `spec` | Node errors on which the chain's spec rows and the router's chain-specific rows disagree. `kind`: `differ` (both read it, with different verdicts, `code_error` and `spec_error`), `code_only` (only a chain-specific row read it, counted even when the generic rows give the same verdict), `spec_only` (only a spec row read it). The comparison covers chains of the Solana, Bitcoin, NEAR, Starknet, XRP and Cosmos SDK families: on a chain of any other family, every hit is `spec_only`. A reply that a step ahead of the chain's rows decides is not counted. The stage moves on only after a window with none. |
+| `smartrouter_spec_write_rows` | Gauge | `spec`, `apiInterface` | `1` where a chain's write rows act: the [stage](error-codes.md#when-a-chains-rows-decide) is `all` and the chain's own `write_rows` lists the interface. A chain never inherits `write_rows`, so a chain that imports a listing spec reads `0`. Written at startup for every chain and interface, `0` included. |

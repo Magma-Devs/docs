@@ -93,14 +93,21 @@ For each failed reply, the first match wins:
 
 1. **Connection-level failures** (timeouts, refused, reset, context cancellation) are
    detected first and always take precedence.
-2. **The chain's own rows**, from the `errors` section of its spec in
+2. **Statuses that decide alone**, whatever the reply's body says: an HTTP `429` is
+   `NODE_RATE_LIMITED`, and on a REST read a `401`, `402` or `403` is
+   `NODE_ACCESS_DENIED`. No chain row can match these statuses.
+3. **Router rows that run ahead of a chain's rows:** on XRP, a transaction already in
+   the ledger (`tefALREADY`), a busy server (`tooBusy`, `slowDown`) and a refused caller
+   (`noPermission`, `forbidden`); on Cosmos SDK chains, a transaction broadcast the node
+   refused, read by its code.
+4. **The chain's own rows**, from the `errors` section of its spec in
    [lava-specs](https://github.com/Magma-Devs/lava-specs), including the rows it inherits
    from the specs it imports. Each row is written for one or more interfaces, can be
    limited to some methods and to reads or writes, and matches the node's error code,
-   message or HTTP status. It names a code from this page or
-   [a verdict the chain defines](#verdicts-a-chain-defines). These rows decide only
-   where the [stage](#when-a-chains-rows-decide) lets them.
-3. **The router's built-in rows.** **Chain-specific** matchers run first. They exist
+   its message or details, or the reply's HTTP or gRPC status. It names a code from this
+   page or [a verdict the chain defines](#verdicts-a-chain-defines). These rows decide
+   only where the [stage](#when-a-chains-rows-decide) lets them.
+5. **The router's built-in rows.** **Chain-specific** matchers run first. They exist
    only where a chain's error has *different* retryability from the generic pattern
    (e.g. Solana `-32009` vs `-32007`, Bitcoin warmup, Starknet class errors).
    **Generic semantic** matchers are the fallback. They are split by transport
@@ -120,25 +127,45 @@ is one setting for the whole router, not one per chain:
 | `reads` | The chain's rows decide. | The built-in rows decide. The chain's rows are only counted. |
 | `all` | The chain's rows decide. | The chain's rows decide. |
 
+At `all`, a chain can also list interfaces in its own `write_rows`, which a chain never
+inherits from the specs it imports. On those interfaces, the chain's rows that say a write
+landed run right after connection failures, ahead of step 2.
+[`smartrouter_spec_write_rows`](metrics.md#classified-errors-smartrouter_errors_) is `1`
+where they act.
+
 A chain's rows come from the lava-specs version the router loads with
 [`--use-static-spec`](cli.md#specs), pinned to a tag or a commit. To change a chain's
 rows, point `--use-static-spec` at another tag or commit and restart the router. That is
 a settings change, not a router release.
 
+!!! note "v1.8.0"
+    In v1.8.0, the first release with `--spec-error-rows-stage`, only the rows of the
+    lava-specs commit the router's image bundles (`--bundled-spec-dir`, default
+    `/smart-router/specs`) decide. Rows from a `--use-static-spec` source are only counted.
+    A REST read's `401`, `402` or `403` is read by the built-in rows (step 5), not at step 2.
+
 At every stage the router counts each reply a chain's row reads, in
 [`smartrouter_spec_error_rows_hits_total`](metrics.md#classified-errors-smartrouter_errors_),
-and each reply on which the chain's rows and the built-in chain-specific rows disagree,
-in `smartrouter_spec_error_rows_mismatch_total`. Move a router to `reads` only after the
-mismatch counter has shown none on reads for 7 days, and to `all` only after it has
-shown none on writes for 30 days. Each window counts one spec version: after moving to
-another tag or commit, start it again.
+and each reply on which the chain's rows and the router's chain-specific rows disagree,
+in `smartrouter_spec_error_rows_mismatch_total`. A reply that steps 1 to 3 decide is in
+neither. The comparison covers chains of the Solana, Bitcoin, NEAR, Starknet, XRP and
+Cosmos SDK families. On a chain of any other family, every reply a chain's row reads is
+a mismatch (`spec_only`). Move a router to `reads` only after the mismatch counter has
+shown none on reads for 7 days, and to `all` only after it has shown none on writes for
+30 days. Each window counts one spec version: after moving to another tag or commit,
+start it again.
 
 ### Verdicts a chain defines
 
-A row can name a verdict of the chain's own instead of a code from this page. Its name
-starts with `CHAIN_` or `NODE_` and the chain family (`CHAIN_<FAMILY>_*`,
-`NODE_<FAMILY>_*`), and it has **no number**. Logs and `smartrouter_errors_total` carry
-its name in `error_name`, like any other code.
+A row can name a verdict of the chain's own instead of a code from this page. Its name is
+`CHAIN_<FAMILY>_*` or `NODE_<FAMILY>_*`, where `<FAMILY>` is the chain family in capitals
+(`COSMOS` for a Cosmos SDK chain, `ZKEVM` for Polygon zkEVM), and it has **no number**.
+Logs and `smartrouter_errors_total` carry its name in `error_name`, like any other code,
+with `error_category` `external`. On the router's classified-error log lines its
+`error_code` field is `0`, as `UNKNOWN_ERROR`'s is, so tell the two apart by `error_name`.
+A name that breaks this rule
+fails the router's startup check: the router drops the chain's `errors` section, and the
+sections of the specs that import it, and its built-in rows decide for those chains.
 
 The row gives the verdict a **class**, and the class sets its flags:
 
@@ -149,9 +176,12 @@ The row gives the verdict a **class**, and the class sets its flags:
 | `C4` | The node is throttling the router. | Yes. The URL is held off for a while. | No |
 | `C5` | The node failed: an internal error, unhealthy, or syncing. | Yes | Yes |
 
-A chain can give a name a different class than the spec it imports does, so the same
-`error_name` can carry a different `retryable` value per `chain_id`. Group by
-`chain_id` when you read `retryable` for these names.
+Among one chain's rows, the ones it imports included, a name has one class: a name given
+two classes makes the router drop the chain's `errors` section at startup. A chain can
+still give a name another class than a spec it imports does, by replacing or disabling the
+imported rows that carry the name, or by importing none (`"inherit": false`). So the same
+`error_name` can carry a different `retryable` value per `chain_id`. Group by `chain_id`
+when you read `retryable` for these names.
 
 As with every code, the node's own error still reaches your client unchanged.
 
