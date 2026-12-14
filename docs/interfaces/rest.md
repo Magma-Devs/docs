@@ -65,11 +65,13 @@ while a 401, 402, 403, 407, 426 or 451 there ends the request, any other 4xx is
 `UNKNOWN_ERROR`, every node error carries `router-identified-node-error`, and a request
 follows any redirect, a write's included.
 
+A row that names the families whose chains read it is read on a chain with no family too.
+
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
 | Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
 | Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
-| Message starts with the node's sentence that the block is beyond its head, any status: `Specified block number is larger than the current largest block` (the Substrate sidecar; `Substrate` chains) or `requested block height is bigger then the chain length` (the Cosmos gateway; `CosmosSDK` and `EVM` chains). The same sentence later in the message, such as in a quote of the request, is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| Message starts with the node's sentence that the block is beyond its head, in any case and under any status: `Specified block number is larger than the current largest block` (the Substrate sidecar; `Substrate` chains) or `requested block height is bigger then the chain length` (the Cosmos gateway; `CosmosSDK` and `EVM` chains). The sentence may follow the gRPC status a Cosmos gateway on Cosmos SDK v0.45, or one with its gRPC server off, writes first: `rpc error: code = <code> desc = `. The same sentence later in the message, such as in a quote of the request, is not read by this row | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (EOS's nodeos; `EVM` chains). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `is not available, lowest height` (the Cosmos gateway, pruned height; `CosmosSDK` and `EVM` chains) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
 | 500 with `unable to retrieve header and parent` (the Substrate sidecar, unknown block; `Substrate` chains) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
@@ -105,7 +107,7 @@ The codes are explained in [Error codes](../reference/error-codes.md).
 Every 5xx also lowers the node's availability score, which the router ranks nodes by,
 even on a row where it does not count against the node. Two replies are the exception: a
 500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
-above, and Aptos's `mempool_is_full`.
+above on the chains that read them, and Aptos's `mempool_is_full`.
 
 ### Rows in a node software's words
 
@@ -124,18 +126,22 @@ by the chain's family, which a chain takes from its spec (see
 
 - These rows read REST replies only, GraphQL's included. A JSON-RPC, Tendermint RPC or gRPC
   reply never reaches them.
-- A body in another node software's words is read by its status, on every family, the
-  four families above included. On a Substrate chain, for example, a 400 with the
-  gateway's beyond-head sentence or nodeos's `Unknown Block` is `USER_INVALID_REQUEST` and
-  not retried, a 404 with the gateway's beyond-head sentence is `NODE_DATA_NOT_HELD`, and a
-  500 with
-  `is not available, lowest height`, `decoding bech32 failed` or `transaction not found` is
-  `NODE_INTERNAL_ERROR`: retried, and counted against the node.
-- The order is: the family's own rows (such as Cosmos's `account sequence mismatch` or Aptos's
-  `mempool_is_full`), then a refused Cosmos or Tron broadcast, read by its code (see
+- On a chain of any family, the four above included, a body in the words of a node
+  software its family does not run is read past these rows: by the family's own rows, then
+  by the rows every chain reads (the route phrases, then the status). Only a chain with no
+  family reads every node software's rows. On a Substrate chain, for example, a 400 with
+  the gateway's beyond-head sentence or nodeos's `Unknown Block` is `USER_INVALID_REQUEST`
+  and not retried, a 404 with the gateway's beyond-head sentence is `NODE_DATA_NOT_HELD`,
+  and a 500 with `is not available, lowest height`, `decoding bech32 failed` or
+  `transaction not found` is `NODE_INTERNAL_ERROR`: retried, and counted against the node.
+- The order is: the family's own rows (such as Aptos's `mempool_is_full`), then a refused
+  Cosmos or Tron broadcast, read by its code (see
   [Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals)), then
   these rows, then the rows every chain reads: the route phrases, then the statuses. A refused
-  broadcast whose log quotes one of these phrases keeps the refusal's code.
+  broadcast whose log quotes one of these phrases keeps the refusal's code. On a `CosmosSDK`
+  chain the family's own rows open with the refused broadcast's code, so a refusal is read by
+  its code before Cosmos's `account sequence mismatch` or `insufficient fee` row reads its
+  log.
 
 Up to v1.7.2, every chain read the sidecar's, the gateway's, nodeos's and MultiversX's rows,
 whatever its family.

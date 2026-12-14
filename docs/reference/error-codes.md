@@ -92,9 +92,10 @@ account:
 1. **Tier 2 - chain-specific** matchers run first. They exist only where a chain's
    error has *different* retryability from the generic pattern (e.g. Solana `-32009`
    vs `-32007`, Bitcoin warmup, Starknet class errors).
-   On REST, the rows in the words of the node software behind the family's REST
-   interface (the Substrate sidecar, the Cosmos gateway, nodeos, the MultiversX gateway)
-   run next. A chain with no family reads all of them. See
+   On REST, a refused Cosmos or Tron broadcast is read by its code next, then the rows
+   in the words of the node software behind the family's REST interface (the Substrate
+   sidecar, the Cosmos gateway, nodeos, the MultiversX gateway). A chain with no family
+   reads all of them. See
    [Rows in a node software's words](../interfaces/rest.md#rows-in-a-node-softwares-words).
 2. **Tier 1 - generic semantic** matchers are the fallback. They are split by
    transport (`jsonrpc` / `rest` / `grpc`), so an EVM chain never evaluates gRPC
@@ -423,4 +424,4 @@ classification falls through to the transport-scoped Tier-1 matchers.
 | `Cardano` | CARDANO, CARDANOT |
 | `Substrate` | POLKADOT, KUSAMA, POLKADOTASSETHUB, KUSAMAASSETHUB, ACA, BITTENSOR, HYDRATION, … |
 | `MultiversX` | MULTIVERSX, MULTIVERSXAPI |
-| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1; on REST, every node software's rows run first |
+| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1; on REST, every node software's rows run before Tier-1, after the broadcast-refusal rows |
