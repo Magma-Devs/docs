@@ -292,8 +292,13 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 - **Other server-streaming calls** are refused with `UNIMPLEMENTED`. See
   [Calls the router does not serve](#calls-the-router-does-not-serve).
 - **Shared.** Clients that call the same method with the same request bytes share one
-  stream on the node. Each client gets its own subscription id, in the response header
-  `x-router-grpc-sub-id`. The node's stream closes when the last client leaves.
+  stream on the node. When the router would place a new one on another node first, for
+  example because this node left rotation, it opens one there, and later clients share
+  that one once it is up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. Each client gets its own subscription id, in
+  the response header `x-router-grpc-sub-id`. The node's stream closes when the last
+  client leaves.
 - **Messages.** The router decodes each message from the node with the method's
   descriptor and encodes it again before it sends it to its clients. A message carries no
   metadata.

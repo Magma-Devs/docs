@@ -215,9 +215,13 @@ served like a `POST`.
   subscribe fails with `WebSocket subscriptions not available: no ws:// or wss://
   endpoints configured for chain <id>`.
 - **Shared.** Clients that subscribe with the same method and the same params share one
-  subscription on the node. Each client gets its own subscription id, and every
-  notification it receives carries that id. Repeating the same subscribe on the same
-  connection returns the id you already have.
+  subscription on the node. When the router would place a new one on another node first,
+  for example because this node left rotation, it opens one there, and later clients share
+  that one once it is up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. Each client gets its own subscription id,
+  and every notification it receives carries that id. Repeating the same subscribe on the
+  same connection returns the id you already have.
 - **Unsubscribe.** Send the chain's unsubscribe method with your id. You can remove only
   your own subscription. The node is told only when the last client leaves. Closing the
   WebSocket ends all your subscriptions.
