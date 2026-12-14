@@ -131,7 +131,12 @@ question, read from the code's sub-category. Four groups have their own behaviou
   [Retry](../configuration/failover/retry.md#whats-retryable). The
   node that answered is not scored: a client polling for an unmined transaction gets
   not-found from every node, and scoring it would mark the whole fleet down for a
-  question none of them could answer.
+  question none of them could answer. A reply saying the record does not exist is
+  handled differently from one saying this node does not hold it: Solana's
+  `CHAIN_SOLANA_MISSING_LONG_TERM` (3302, `-32009`), and bitcoind's `-5` transaction and
+  block not-founds (3202, 3201). On a single read, those go to one more node only, and
+  then the node's reply is the answer. See
+  [How the router reads a JSON-RPC reply](../interfaces/jsonrpc.md#how-the-router-reads-a-json-rpc-reply).
 - **Rate limit** (`NODE_RATE_LIMITED`) → back off without marking the endpoint
   unhealthy (it is busy, not broken).
 - **User-input errors** (`USER_*`) are non-retryable but charge **normal CU**. The
@@ -288,6 +293,7 @@ Chain-specific Tier-2 ranges also exist for **Solana** (3300-3319), **Starknet**
 (3320-3339), **Bitcoin/UTXO** (3340-3359), and **NEAR** (3360-3379). See the
 [registry source](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go)
 for the full list. Most are non-retryable. The retryable exceptions are the Solana
+`CHAIN_SOLANA_MISSING_LONG_TERM` (`-32009`, asked of one more node only),
 `CHAIN_SOLANA_LEDGER_JUMP`, `CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, and
 `CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`; the Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`,
 `CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and `CHAIN_STARKNET_UNEXPECTED_ERROR`; and the NEAR

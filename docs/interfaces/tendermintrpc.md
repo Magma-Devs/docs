@@ -193,7 +193,16 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
   ends your other subscriptions on it: reconnect and subscribe again. An error the node
   sends on the subscription ends only that subscription, with no restore and no message,
   and the WebSocket stays open.
-- **Over HTTP**, `subscribe` is not refused. It goes to one node like any read.
+- **Over HTTP**, `subscribe`, `unsubscribe` and `unsubscribe_all` are refused, and no node
+  is called. That applies to a `POST`, alone or inside a batch, and to a `GET` such as
+  `/subscribe?query=…`. The reply is `400`, the router's code `-32090`, and
+  `REQUEST_REFUSED` in `error.data.router_error`, with the `guid` in `error.data` and in
+  `Router-Guid`. A `POST` keeps your `id`, and a `GET`, which has none, gets `id: -1`. A
+  batch is refused whole, with one error object under `id: null`, and nothing in it is
+  sent. When it also holds a write, the object carries `error.data.write_outcome:
+  "not_sent"`, and `Router-Write-Outcome` gives one value per request, `not_sent` for each
+  write and `-` for anything else. Subscribe over the WebSocket instead. Up to v1.8.0,
+  `subscribe` over HTTP went to one node like any read.
 - **Limits** are the same as on [JSON-RPC](jsonrpc.md#subscriptions): 10 subscribes and
   20 unsubscribes per minute per connection, and a client that falls 100 events behind is
   dropped with close code `1013`.
