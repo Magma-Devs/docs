@@ -102,7 +102,7 @@ Because the tier is chosen per request, traffic returns to a primary as soon as 
 | it was behind the tip | when its block moves forward |
 | it failed a spec check | when a retry finds the checks it failed passing. The first retry comes 30 seconds after the failure, and the wait doubles on each failed retry, up to 15 minutes (`--verification-retry-delay`, `--verification-retry-max-delay`). See [Spec verification failures](../../reference/metrics.md#spec-verification-failures) |
 
-At each epoch boundary (`--epoch-duration`, default `15m`) the router re-checks every node. A blocked node is let back in only when its probe passes.
+Each chain also re-checks every node in a full verification pass on its own schedule (`--verifications-interval`, default `15m`, plus up to `--verifications-jitter`, default `2m`), independent of epoch boundaries. A blocked node is let back in only when its probe passes.
 
 Among backups, the [node selection](../projects/selection-policies.md) optimizer picks one per attempt, so a retry asks a different backup. While the primaries are healthy, backups get no client traffic. The exceptions are writes with `--stateful-to-backup` and [read-your-writes](#cache-and-read-your-writes) reads. The prober still checks backups in the background.
 
@@ -153,23 +153,24 @@ The reply depends on whether any node answered:
 - **A node answered.** The caller gets that node's answer as is: its HTTP status, its body, and its `Content-Type`. The router adds nothing to the body. The request id is in the `Router-Guid` header.
 - **No node answered.** The router replies with its own error: `502` or `504`. The request id is in the `Router-Guid` header and also in the body, at `error.data.guid`.
 - **A write that no node served.** On JSON-RPC and Tendermint RPC, the reply can differ from a read's. See the write rows in the table.
+- **An EVM transaction send that a node already holds.** A node's `already known` answer counts as accepted, and the caller gets it instead of the other nodes' errors. See [A write a node holds is accepted](#a-write-a-node-holds-is-accepted).
 
 Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. A request that reached no node at all, such as `No pairings available.`, carries them too, but has no `Router-Provider-Address`, because no node was asked. Its request id is in the `Router-Guid` header and in the body.
 
-These are JSON-RPC replies. REST, Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. For a write, the write rows differ by interface.
+These are JSON-RPC replies. Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. REST passes a node's answer through the same way, but when the router answers a REST request itself, it uses its own error object and statuses: see [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes). For a write, the write rows differ by interface, and REST's are in [On REST](#on-rest).
 
 | Situation | HTTP status | Body |
 |---|---|---|
-| every node answered with a node error inside HTTP 200 | `200` | the node's error, unchanged. `router-identified-node-error: true` |
+| every node answered with a node error inside HTTP 200 | `200` | the node's error, unchanged. `router-identified-node-error: true`. An `already known` answer to an EVM transaction send is the exception: see the next row |
+| a JSON-RPC EVM transaction send that a node answered `already known` inside HTTP 200, whatever the other nodes answered | `200` | that node's answer as is, with `Router-Write-Outcome: accepted` and `Router-Tx-Hash`, and no `router-identified-node-error`. It wins over a `nonce too low` that came back first, a `5xx`, a `429`, and a node that never answered |
 | every node answered with an HTTP error status, such as `500` or `503` | the node's status | the node's body as is, whether JSON, HTML or empty |
 | every node was rate-limited (`429`) | `429` | the node's body as is. The node's `Retry-After` is not forwarded |
 | some nodes were rate-limited and the others answered with an error status | the error status, or `429` when the others answered `401`, `402` or `403` | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503`. A rate limit beats a refusal of the router's key: one `429` next to a `403` is the `429` |
 | every node refused or dropped the connection | `502` | `no answer from upstream: <cause>` |
 | no node answered before the budget ended | `504` | `no answer from upstream within <budget>` |
-| a JSON-RPC or Tendermint RPC write that may have reached a node: a node was silent, the connection broke after the send, or the answer was a `5xx`, a `429` or not JSON-RPC at all | `200` | the router's error `-32096` (`OUTCOME_UNKNOWN`): `Status unknown - this transaction may have been broadcast. …`, with `Router-Write-Outcome: unknown` and, when the router can compute it, `Router-Tx-Hash`. Look the transaction up before you sign a new one |
+| a JSON-RPC or Tendermint RPC write that may have reached a node: a node was silent, the connection broke after the send, or the answer was a `5xx`, a `429` or not JSON-RPC at all. An EVM transaction send that a node answered `already known` inside HTTP 200 is the exception: see the `already known` row | `200` | the router's error `-32096` (`OUTCOME_UNKNOWN`): `Status unknown - this transaction may have been broadcast. …`, with `Router-Write-Outcome: unknown` and, when the router can compute it, `Router-Tx-Hash`. Look the transaction up before you sign a new one |
 | a JSON-RPC or Tendermint RPC write that every node refused with `401`, `402` or `403` | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
 | a JSON-RPC or Tendermint RPC write that never left the router: no node could be selected, the pinned node cannot be asked, or every connection was refused | `200` | the router's error, for example `No provider answered - this transaction was not sent.`, with `Router-Write-Outcome: not_sent` |
-| a REST write that may have reached a node, with no clear answer (the node was silent, the connection broke after the send, or a gateway in front of the node answered `502` or `504`) | `500` | `transaction status unclear: …`. The write may already be on chain, so check before you resend it |
 | no node could be selected at all | `500` | `No pairings available.`, with `Router-Guid` and no `Router-Provider-Address` |
 | an add-on no node declares | `500` | `No Providers For Addon …`, with `Router-Guid` and no `Router-Provider-Address` |
 | an extension no node can serve (`router-extension: archive`) | `200` | an ordinary node's answer, with `Router-Extension-Unavailable` |
@@ -178,11 +179,55 @@ Before it gives up on blocked nodes, the router lends one switched-off URL to th
 
 **No header says that a backup served a reply.** `Router-Provider-Address` names the node, so to see a backup you have to know which names are backups. When the request was retried, the header lists every node asked, in order, and the node whose answer was returned is last. When no node answered, it lists the nodes asked. See [Observability](#observability).
 
+### A write a node holds is accepted
+
+A JSON-RPC `eth_sendRawTransaction`, or one of its variants such as `eth_sendRawTransactionSync`, goes to every node at once, like any write. It must be sent alone, not in a batch. It is accepted when a node shows that it holds the transaction:
+
+- **The node served it.** Its answer holds the transaction's hash, or a receipt for the sync variants.
+- **The node answered that it already has it,** inside HTTP 200: `already known` (geth, Erigon), `AlreadyKnown` (Nethermind) or `Known transaction` (Besu). The transaction may have reached that node through another node's copy of this write.
+
+An accepted write wins over every other answer. A `nonce too low` that came back first, a `5xx`, a `429`, a `403`, a timeout and a node that never answered all lose to it. The first node that serves the write ends the wait. An `already known` answer does not: the router waits for the other nodes, so a node that serves the write later is the one returned, and a node that never answers keeps the reply waiting until the budget ends.
+
+The caller gets the accepting node's answer as is, with two headers:
+
+- `Router-Write-Outcome: accepted`;
+- `Router-Tx-Hash`: the keccak-256 hash of the signed bytes. The router does not compute the hash of a ZKsync EIP-712 transaction, so there the header carries the hash the node returned. When that node answered `already known` instead, there is no hash, and the header is left out.
+
+An `already known` answer comes back without `router-identified-node-error`, because the write did not fail.
+
+What is not accepted:
+
+- **`already known` under any other HTTP status.** It is read by its status, so the write's outcome is unknown.
+- **A write every node answered `nonce too low`.** It returns the node's answer as is, with no `Router-Write-Outcome`.
+- **`eth_sendTransaction`, a batch, and other chains' "already have it" answers.** The other rows of the table apply to them.
+
+Routers up to v1.8.0 never send `Router-Write-Outcome: accepted` on JSON-RPC and do not count `already known` as accepted.
+
+### On REST
+
+A node's answer reaches a REST caller as it does on JSON-RPC: its status, its body and its `Content-Type`. When the router answers a REST request itself, the body is one JSON error object, under statuses of its own: see [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes).
+
+A REST write goes to several nodes at once and is never sent again. The router reads each node's reply for what it says about the transaction, then answers with one outcome:
+
+| Outcome | When | HTTP status | Reply |
+|---|---|---|---|
+| unknown | the write may have run on a node and no node accepted it: a node was silent, the connection broke after the send, or the answer was a `429`, a `3xx` the router does not follow, an HTML page, a `2xx` whose body is not valid JSON on a chain that declares `plain_text` (unless the list names the write), or a `4xx` or `5xx` that is neither a `401`, `402` or `403` nor a node's answer the last row names (a `404`, `405`, `408`, `409`, `410`, `451`, `500`, `502` or `503`, for example). Also when the node a `307` or `308` pointed to could not be reached, and when a node refused it (a `400`, or a refusal inside a `200` such as a Cosmos `account sequence mismatch`) while another node's copy may have run, because that copy may hold the transaction | `500` | the router's [error object](../../interfaces/rest.md#replies-the-router-writes) with `OUTCOME_UNKNOWN` and `Status unknown - this transaction may have been broadcast. Look up <hash> before signing anything new.` When the router has no hash for the chain, the sentence ends `Look up this transaction by the hash of your signed bytes before signing anything new.` Headers: `Router-Write-Outcome: unknown`, and `Router-Tx-Hash` when the router knows the hash. `error.data` also carries `write_outcome` and `tx_hash`. Look the transaction up before you sign a new one |
+| rejected | every node refused it with `401`, `402` or `403`, whatever the body says | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
+| not sent | the write never left the router: the pinned node cannot be asked, no node can serve it, the budget ran out before it was sent, or every connection failed before any byte was sent | `500`, `503`, `502` or `504`, as in [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes) | the router's error object, with a sentence that ends `this transaction was not sent.`, and `Router-Write-Outcome: not_sent` |
+| refused by the router | the request itself was refused before any node was asked: a `router-select-provider` name the router has no node for, or a `router-providers-block` that excludes every node | `400` | `REQUEST_REFUSED`, with `Router-Write-Outcome: not_sent` |
+| the node's answer | a node accepted it; every node refused it and no node's copy may have run: with a status that says the request is wrong (`400`, `406`, `411` to `417`, `422`, `428` or `431`), with the chain's own answer under its status (such as Aptos's `507` `mempool_is_full`), or inside a `200`; or a node answered inside a `200` that it already holds the transaction (a Cosmos `tx already in mempool`, code 19), which is passed back even beside another node's `5xx` | the node's status | the node's answer as is, with no `Router-Write-Outcome` |
+
+A REST write follows a redirect only when it is a `307` or `308` to the node url's own host or a subdomain of it: those resend the same method and body, so the node they point to answers for the write, and its answer is read as above. A write never follows a `301`, `302` or `303`, or a redirect to another site. See [Redirects](../../interfaces/rest.md#redirects).
+
+The reply to a REST write never says "failed" when a copy may have run. "Unknown" asks you to look the transaction up, never to sign it again.
+
+This describes routers built after v1.8.0. Up to v1.8.0, a REST write that no node accepted gets the router's `500` with `transaction status unclear` when a node may have run it, and one node's reply otherwise, never with `Router-Write-Outcome`.
+
 ## How failover works with other features
 
 ### Pinning
 
-[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked, the request fails the same way, and no other node is tried. If it is busy, the request also fails at once, with `Selected provider cannot be retried`. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A name the router has no node for gets `400` and `Selected provider is not configured`.
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked, the request fails the same way, and no other node is tried. If it is busy, the request also fails at once, with `Selected provider cannot be retried`. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A name the router has no node for gets `400` and `Selected provider is not configured`. On REST these replies are the router's [error object](../../interfaces/rest.md#replies-the-router-writes): `500` with `PROVIDER_UNAVAILABLE` for a pin it cannot use, and `400` with `REQUEST_REFUSED` for a name it has no node for. A REST write gets the same status and also carries `Router-Write-Outcome: not_sent`.
 
 What happens once the named primary is asked depends on the headers:
 
@@ -207,7 +252,7 @@ Subscriptions fail over differently from requests:
 
 - **Failover within a subscribe, up to the retry limit.** A new subscription tries one upstream, primaries first. If that attempt fails, the router tries the next upstream it has not tried for this subscribe: the other primaries, then the backups. It stops at `--set-relay-retry-limit`, as a request does: the first attempt and at most that many more, so up to four upstreams at the default `3`. On a chain with two primaries and one backup, a failure that every node gives, such as each of them refusing the connection, is tried on all three. When every attempt fails, the subscribe fails. An upstream whose connection pool in the router has no room for the subscription (an XRP Ledger upstream whose every connection already carries one) is passed without using up a retry: the router turned the subscription away before contacting the node, so the refusal says nothing about the node.
 - **Upstreams that would refuse come last within rotation (WebSocket).** Two kinds of upstream would refuse a new WebSocket subscription: an XRP Ledger upstream whose connections all carry a subscription (the router opens at most `--websocket-upstream-connections-per-url` connections to one URL, 10 by default, and each XRP Ledger subscription takes one of its own), and a CometBFT upstream that answered `max_subscription_clients N reached`. That CometBFT upstream is held off for new subscriptions only, with the timing of a [rate-limit hold-off](retry.md#rate-limited-upstreams), until it serves a subscribe again; its requests and its head tracking go on. Among the URLs in rotation, such an upstream comes after every one that would take the subscription, the backups included, so a primary tier with no room sends the subscription to a backup with room. When every URL in rotation would refuse, the subscription still goes to one of them: an XRP Ledger upstream turns it away, and a CometBFT upstream is asked and may take it. After such a refusal the router tries only the other URLs in rotation, not the ones out of rotation.
-- **A refusal every node would give ends the subscribe at once.** A node's answer that the request is invalid (invalid params, or a CometBFT subscribe query that does not parse), and a gRPC request the method cannot read (a JSON or binary body the method's input message does not read, or a method that is not server-streaming), are not tried on another upstream. A rate limit is not such a refusal, whatever its code: the next upstream is tried.
+- **A refusal every node would give ends the subscribe at once.** A node's answer that the request is invalid (invalid params, or a CometBFT subscribe query that does not parse or compile), and a gRPC request the method cannot read (a JSON or binary body the method's input message does not read, or a method that is not server-streaming), are not tried on another upstream. A rate limit is not such a refusal, whatever its code: the next upstream is tried. Up to v1.8.0, a CometBFT query that parses but does not compile is tried on the next upstream.
 - **A subscribe that submits a transaction goes to one upstream.** A subscription whose params are a signed transaction (a method the spec marks stateful, such as Substrate's `author_submitAndWatchExtrinsic`) moves to another upstream only when the router could not connect to the first. Once the request may have reached a node, it is not sent to a second one. If the upstream later drops the connection, the subscription is not placed again: it ends with a last notification that says its outcome is unknown, and the client checks the transaction itself.
 - **URLs out of rotation last.** A URL the router switched off after errors, or holds out because its latest block stopped moving while the chain went on, is skipped for new subscriptions as it is for requests. A URL that is behind but still moving is not skipped. A WebSocket URL takes no requests, so it is out of rotation when every URL of its upstream that takes requests is. It is used only when no URL in rotation is left, primaries before backups, and there too an upstream that would refuse the subscription comes after one that would not.
 - **The same upstream for a WebSocket connection, while it works.** Later subscriptions on the same WebSocket connection go first to the upstream the connection last subscribed on, unless it is out of rotation while a URL in rotation is left, or it would refuse the subscription (see above). An upstream that fails a subscribe loses that place: no answer came back, or the node's answer was its own fault. A rate limit, a `429` on the connection's upgrade included, keeps it.
@@ -251,7 +296,7 @@ Declare `archive` (and `debug`, `trace`) only on the backup's URL, as in [Method
 | `Router-Provider-Address` on a reply | the node that answered. Compare it with your backup names |
 | `rpc_endpoint_total_relays_serviced{endpoint_id="<backup name>"}` | requests each backup served |
 | `smartrouter_csm_blocked_providers` | how many primaries are blocked. When it reaches your primary count, the backups carry the traffic |
-| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup, at each epoch and at each verification retry, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
+| `smartrouter_endpoint_serving_tier` | `2` primaries registered, `1` only backups registered, `0` none. It follows registration at startup, at each full verification pass and at each verification retry, **not** runtime failover: it stays `2` while blocked primaries leave all traffic to the backups |
 | `smartrouter_provider_verification_failed{tier="backup"}` | which backup is failing which check right now, and what it lost: an add-on (`scope="service"`), a node url (`scope="url"`) or the whole backup (`scope="provider"`). See [Spec verification failures](../../reference/metrics.md#spec-verification-failures) |
 | `smartrouter health <config> --include-backup` | whether each backup URL and add-on passes its checks |
 

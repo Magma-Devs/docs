@@ -73,13 +73,16 @@ health check, or to compare two nodes on the same query. If the node is unreacha
 request fails with an error instead of returning a cached answer. Do not add
 `router-select-provider-allow-retry` to such a check: with it, a retry can go to another node.
 
-!!! note "A pinned write goes to the pinned node only"
+!!! note "A pinned write goes to one node only"
     A write, such as `eth_sendRawTransaction`, is normally sent to every node at once, so one
     node dropping the transaction does not lose it. A pin means "only this node" for reads and
     writes alike: a write that carries `router-select-provider` (or [`router-stickiness`](#keep-a-session-on-one-node))
-    is sent to the pinned node only and gives up that broadcast. The reply's
+    is sent to one node only and gives up that broadcast. The reply's
     [`router-fast-tx-participants`](#response-headers) header names the nodes that received the write.
-    To keep the broadcast, send writes without a pin.
+    To keep the broadcast, send writes without a pin. With `router-select-provider-allow-retry: true`,
+    a write whose named node has no URL for its method goes to the rest of the pool and is
+    broadcast as usual. Routers up to v1.7.6 refuse such a write even with that header, so it
+    reaches no node.
 
 ## Keep a session on one node
 
@@ -104,7 +107,9 @@ curl -X POST http://127.0.0.1:3360 \
   -d '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}'
 ```
 
-To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node cannot serve a request, the request fails. No other node serves it. A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)). See [Sticky sessions](../configuration/sticky-sessions.md) for the full behaviour and limits.
+To work across replicas, the header needs a cache backend and `--shared-state`. Without them, it only applies within a single replica. If the chosen node is busy or too far behind the chain head, the request fails. No other node serves it. Within one replica, a node taken out of rotation by health checks is replaced (see [Sticky sessions](../configuration/sticky-sessions.md#what-happens-when-the-session-cannot-be-honoured)). A write in the session goes to that node only, without the usual broadcast to every node (see [A pinned write](#pin-to-a-specific-node)).
+
+One case is decided by configuration: a request for a method the chosen node has no URL for (a node URL [`methods`](../configuration/config-file.md#methods-restricting-a-url-to-some-methods) list) is served by another node, picked for that request alone, and the session keeps its node. See [Sticky sessions](../configuration/sticky-sessions.md#a-method-the-sessions-node-has-no-url-for) for the full behaviour, its limits, and what routers up to v1.7.6 do.
 
 ## Force a cache refresh
 
@@ -246,7 +251,10 @@ Smart Router adds metadata to every response about how the relay was served. The
 | `Provider-Latest-Block` | Latest block the serving node reported. |
 | `router-hedge-triggered` | `true` when the router sent a parallel [hedged](../configuration/failover/hedge.md) attempt for this request. Absent otherwise; never `false`. |
 | `router-fast-tx-participants` | On a write only: the nodes the router sent it to, in brackets and space-separated, e.g. `[node-a node-b]`. A single name means the write was not broadcast, for example because it was [pinned](#pin-to-a-specific-node). |
+| `Router-Write-Outcome` | On a write: what became of it across the nodes it went to. On GraphQL: `accepted`, `rejected`, `unknown` (it may have run) or `not_sent`. On JSON-RPC, `accepted` on an EVM transaction send that a node served or answered `already known` (see [A write a node holds is accepted](../configuration/failover/backup.md#a-write-a-node-holds-is-accepted)). Otherwise, on JSON-RPC and Tendermint RPC, only when no node accepted the write: `unknown`, `not_sent`, or `rejected` when the nodes refused it with `401`, `402` or `403`. A node's own JSON-RPC answer to the write, such as `nonce too low`, is passed on without it. On gRPC, on a Cosmos `BroadcastTx`, a Concordium `SendBlockItem` or a Sui `ExecuteTransaction`: `accepted`, `rejected`, `unknown` or `not_sent`. A node's own `INVALID_ARGUMENT` is passed on without it. On REST, only when no node accepted the write: `unknown`, `not_sent`, or `rejected` when every node refused it with `401`, `402` or `403`; a node's own answer is passed on without it. See [Writes](../interfaces/jsonrpc.md#writes), [Writes](../interfaces/grpc.md#writes), [Writes](../interfaces/graphql.md#writes) and [On REST](../configuration/failover/backup.md#on-rest). |
+| `Router-Tx-Hash` | Next to `Router-Write-Outcome`: the transaction's hash, when the router can compute it from the request. It can for an EVM raw transaction (`eth_sendRawTransaction`), a Solana `sendTransaction`, a Sui transaction on GraphQL, a Cosmos `BroadcastTx` or a Concordium `SendBlockItem` on gRPC, and a REST transaction submit on a chain the router has a formula for, such as a Cosmos SDK broadcast. On gRPC, and for a ZKsync EIP-712 transaction a node served on JSON-RPC, the hash can also come from the node's reply. On REST, a hash the node's reply names comes first. On `unknown`, look it up before signing again. |
 | `Router-Guid` | Unique request id. Use it to find the request in logs and traces. |
+| `Router-Error` | gRPC only, as a trailer on a reply the router writes itself: the router error's name, for example `NO_PROVIDER_ANSWER`, the same as the reason of the status's `google.rpc.ErrorInfo` detail. A node's reply never carries it. Routers up to v1.8.0 do not send it. See [Replies the router writes](../interfaces/grpc.md#replies-the-router-writes). |
 | `Router-Errored-Providers` | Nodes that errored on this request. |
 | `Router-Node-Errors-Providers` | Nodes that returned a node-level error. |
 | `router-identified-node-error` | The body is a node error that the router recognised, not a router failure. Present whether the error came from a live node or from a cache replay. **Not always a fault signal:** on an XRP Ledger `submit` it also marks a ledger verdict such as `tefPAST_SEQ`, and on a Cosmos broadcast (`POST /cosmos/tx/v1beta1/txs`) a refusal such as an account sequence mismatch (see [Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals)). In both cases the node answered correctly and is not penalised. |

@@ -12,7 +12,7 @@ Smart Router serves TRON mainnet over JSON-RPC and over java-tron's HTTP API. Th
 | | |
 |---|---|
 | `chain-id` | `TRX` (testnets: `TRXT`, `TRXN`) |
-| Interfaces | `jsonrpc`, `rest` |
+| Interfaces | [`jsonrpc`](../../interfaces/jsonrpc.md), [`rest`](../../interfaces/rest.md) |
 | Spec | [`tron.json`](https://github.com/Magma-Devs/lava-specs/blob/main/tron.json) in the lava-specs catalog |
 
 ## Three surfaces
