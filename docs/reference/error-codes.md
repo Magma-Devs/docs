@@ -92,6 +92,10 @@ account:
 1. **Tier 2 - chain-specific** matchers run first. They exist only where a chain's
    error has *different* retryability from the generic pattern (e.g. Solana `-32009`
    vs `-32007`, Bitcoin warmup, Starknet class errors).
+   On REST, the rows in the words of the node software behind the family's REST
+   interface (the Substrate sidecar, the Cosmos gateway, nodeos, the MultiversX gateway)
+   run next. A chain with no family reads all of them. See
+   [Rows in a node software's words](../interfaces/rest.md#rows-in-a-node-softwares-words).
 2. **Tier 1 - generic semantic** matchers are the fallback. They are split by
    transport (`jsonrpc` / `rest` / `grpc`), so an EVM chain never evaluates gRPC
    matchers, and the reverse.
@@ -404,7 +408,7 @@ classification falls through to the transport-scoped Tier-1 matchers.
 
 | Family | Example chain ids |
 | --- | --- |
-| `EVM` | ETH1, SEP1, HOL1, ARBITRUM, POLYGON, BASE, OPTM, AVAX, BSC, BLAST, FTM250, SONIC, … |
+| `EVM` | ETH1, SEP1, HOL1, ARBITRUM, POLYGON, BASE, OPTM, AVAX, BSC, BLAST, FTM250, SONIC, CANTO, EOS, … |
 | `Solana` | SOLANA, SOLANAT, KOII, KOIIT |
 | `Bitcoin` | BTC, BTCT, LTC, LTCT, DOGE, DOGET, BCH, BCHT |
 | `CosmosSDK` | COSMOSHUB, LAVA, LAV1, AXELAR, EVMOS, OSMOSIS, JUN1, CELESTIA, … |
@@ -417,4 +421,6 @@ classification falls through to the transport-scoped Tier-1 matchers.
 | `TON` | TON, TONT |
 | `Tron` | TRX, TRXT |
 | `Cardano` | CARDANO, CARDANOT |
-| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1 |
+| `Substrate` | POLKADOT, KUSAMA, POLKADOTASSETHUB, KUSAMAASSETHUB, ACA, BITTENSOR, HYDRATION, … |
+| `MultiversX` | MULTIVERSX, MULTIVERSXAPI |
+| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1; on REST, every node software's rows run first |

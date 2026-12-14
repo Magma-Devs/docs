@@ -46,7 +46,9 @@ A 2xx reply is a node error in these cases:
 The rules run from specific to general. A body that names what went wrong is matched
 first, whatever the status, except that a read's 401, 402 or 403 is decided by its status
 alone. The status alone is the fallback. A row that names a node software, such as the
-Cosmos gateway or the Substrate sidecar, is read on the chains that run it.
+Cosmos gateway or the Substrate sidecar, is read only on the chains of the family that runs
+it and on a chain with no family (see
+[Rows in a node software's words](#rows-in-a-node-softwares-words)).
 *Counts against the node* means the reply is evidence that the node is broken: the node is
 marked unhealthy and its consecutive-failure count goes up (see
 [`--bench-after`](../reference/cli.md#retry-timeout-failover)).
@@ -67,16 +69,16 @@ follows any redirect, a write's included.
 | --- | --- | --- | --- |
 | Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
 | Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
-| Body says the block is beyond the node's head: `Specified block number is larger than the current largest block` (Substrate sidecar) or `requested block height is bigger then the chain length` (Cosmos) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (read on EVM-family chains and on chains with no family). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 500 with `is not available, lowest height` (Cosmos, pruned height) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
-| 500 with `unable to retrieve header and parent` (Substrate sidecar, unknown block) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
-| 500 with `decoding bech32 failed` (Cosmos, malformed address) | `USER_INVALID_PARAMS` (4003) | No | No |
-| 500 answering a transaction search by events with the node's reason the query could not be read: it is too long, does not parse or compile, or names a `tx.hash` that is not hex (Cosmos) | `USER_INVALID_PARAMS` (4003) | No | No |
-| 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (Cosmos, the node's transaction index is off) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
-| 500 with `could not find validator set for height #<N>` (Cosmos, the node does not hold that height's validator set) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
-| 507 with `error_code` `mempool_is_full` (Aptos, transaction submit) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
+| Message starts with the node's sentence that the block is beyond its head, any status: `Specified block number is larger than the current largest block` (the Substrate sidecar; `Substrate` chains) or `requested block height is bigger then the chain length` (the Cosmos gateway; `CosmosSDK` and `EVM` chains). The same sentence later in the message, such as in a quote of the request, is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (EOS's nodeos; `EVM` chains). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 500 with `is not available, lowest height` (the Cosmos gateway, pruned height; `CosmosSDK` and `EVM` chains) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
+| 500 with `unable to retrieve header and parent` (the Substrate sidecar, unknown block; `Substrate` chains) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 500 with `transaction not found` (the MultiversX gateway; `MultiversX` chains) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
+| 500 with `decoding bech32 failed` (the Cosmos gateway, malformed address; `CosmosSDK` and `EVM` chains) | `USER_INVALID_PARAMS` (4003) | No | No |
+| 500 answering a transaction search by events with the node's reason the query could not be read: it is too long, does not parse or compile, or names a `tx.hash` that is not hex (CometBFT through the Cosmos gateway; `CosmosSDK` and `EVM` chains) | `USER_INVALID_PARAMS` (4003) | No | No |
+| 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (CometBFT through the Cosmos gateway, the node's transaction index is off; `CosmosSDK` and `EVM` chains) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
+| 500 with `could not find validator set for height #<N>` (CometBFT through the Cosmos gateway, the node does not hold that height's validator set; `CosmosSDK` and `EVM` chains) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
+| 507 with `error_code` `mempool_is_full` (Aptos, transaction submit; `Aptos` chains) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
 | **404** | `NODE_DATA_NOT_HELD` (2017) | **Yes** | No |
 | **401, 402, 403**, whatever the body | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
 | 407, 426, 451 | `NODE_UNRECOGNIZED_ERROR` (2020); on a write, `NODE_ACCESS_DENIED` (2018) | Yes | No |
@@ -104,6 +106,39 @@ Every 5xx also lowers the node's availability score, which the router ranks node
 even on a row where it does not count against the node. Two replies are the exception: a
 500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
 above, and Aptos's `mempool_is_full`.
+
+### Rows in a node software's words
+
+The Substrate API sidecar, the Cosmos SDK's gRPC gateway, nodeos and the MultiversX gateway
+each word their errors their own way. The rows in the table above that quote them are read
+by the chain's family, which a chain takes from its spec (see
+[Chain families](../reference/error-codes.md#chain-families)):
+
+| Family | Rows it reads |
+| --- | --- |
+| `Substrate` | The sidecar's: its beyond-head sentence, and a 500 with `unable to retrieve header and parent` |
+| `CosmosSDK` | The gateway's: its beyond-head sentence, a 500 with `is not available, lowest height` or `decoding bech32 failed`, and the 500s in which it hands on CometBFT's answer (a transaction search's query, a transaction index that is off, a validator set the node does not hold) |
+| `EVM` | nodeos's 400 `Unknown Block` (EOS and EOST serve nodeos on REST), and every row of the gateway's (CANTO's REST interface is the Cosmos gateway) |
+| `MultiversX` | A 500 with `transaction not found` |
+| A chain with no family | Every row of the four families above. Its node software is not known, so no row is ruled out |
+
+- These rows read REST replies only, GraphQL's included. A JSON-RPC, Tendermint RPC or gRPC
+  reply never reaches them.
+- A body in another node software's words is read by its status, on every family, the
+  four families above included. On a Substrate chain, for example, a 400 with the
+  gateway's beyond-head sentence or nodeos's `Unknown Block` is `USER_INVALID_REQUEST` and
+  not retried, a 404 with the gateway's beyond-head sentence is `NODE_DATA_NOT_HELD`, and a
+  500 with
+  `is not available, lowest height`, `decoding bech32 failed` or `transaction not found` is
+  `NODE_INTERNAL_ERROR`: retried, and counted against the node.
+- The order is: the family's own rows (such as Cosmos's `account sequence mismatch` or Aptos's
+  `mempool_is_full`), then a refused Cosmos or Tron broadcast, read by its code (see
+  [Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals)), then
+  these rows, then the rows every chain reads: the route phrases, then the statuses. A refused
+  broadcast whose log quotes one of these phrases keeps the refusal's code.
+
+Up to v1.7.2, every chain read the sidecar's, the gateway's, nodeos's and MultiversX's rows,
+whatever its family.
 
 ### Redirects
 
