@@ -176,9 +176,14 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
 `unsubscribe_all`. A subscription is identified by its `query`.
 
 - **Shared.** Clients that subscribe with the same query share one subscription on the
-  node. The first client gets the node's reply to `subscribe`, with its own `id`. A
-  client that joins later gets `{"jsonrpc":"2.0","id":<your id>,"result":<the node's
-  first result>}`. Events arrive as the node sent them, with your subscribe `id`.
+  node. When the router would place a new one on another node first, for example because
+  this node left rotation, it opens one there, and later clients share that one once it is
+  up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. The first client gets the node's reply to
+  `subscribe`, with its own `id`. A client that joins later gets
+  `{"jsonrpc":"2.0","id":<your id>,"result":<the node's first result>}`. Events arrive as
+  the node sent them, with your subscribe `id`.
 - **`unsubscribe`** takes the same `query` you subscribed with. A query that is not
   yours gets `-32603` `Internal error`, data `subscription not found`. If you are the
   last client on it, the router tells the node and returns the node's reply. Otherwise
