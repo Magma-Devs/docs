@@ -325,6 +325,7 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
 | You fall 100 messages behind | It ends with `UNAVAILABLE`, `subscription ended: the client did not keep up with its pushes` |
+| The node's URL leaves rotation and stays out for the head-stall grace (6 block times, at least 30 seconds) while another node could take the stream | It ends with `UNAVAILABLE`, `upstream left rotation, subscribe again`. Call again: the router places the new stream on a node in rotation. See [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions). Up to v1.8.0, the stream stays on its node. |
 | The router shuts down | It ends with `UNAVAILABLE`, `router is shutting down` |
 
 ## Calls the router does not serve

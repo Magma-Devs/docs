@@ -196,6 +196,13 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
   you get `{"jsonrpc":"2.0","id":<your id>,"result":true}`.
 - **`unsubscribe_all`** ends every subscription on your connection and returns
   `{"jsonrpc":"2.0","id":<your id>,"result":{}}`. Closing the WebSocket does the same.
+- **When the node's URL leaves rotation** and stays out for the head-stall grace (6 of the
+  chain's block times, at least 30 seconds) while another node could take the
+  subscription, the router closes your WebSocket with close code `1013` (`upstream left
+  rotation, subscribe again`). That ends your other subscriptions on it too: reconnect and
+  subscribe again, and the router places them on a node in rotation. See
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, a subscription stays on its node.
 - **When the node's connection drops**, the router reconnects to the same node and
   subscribes again with the same query, and you stay attached. It waits between tries,
   from 100 ms up to 30 seconds, for up to 10 tries. After 5 restores that each lasted
