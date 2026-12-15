@@ -26,6 +26,8 @@ Hedging uses the same mechanism as retry. The only difference is *why* the next 
 
 Both share the attempt counter and the 10-attempt ceiling. Error retries also stop when errors exceed `--set-relay-retry-limit` (default 3); ticker hedges skip that error-limit check.
 
+A read's [deciding attempt](backup.md#the-deciding-attempt), its one attempt past those limits, is never hedged: once it goes out, no other attempt does.
+
 ## When hedges win
 
 | Scenario | Hedge helps? |
