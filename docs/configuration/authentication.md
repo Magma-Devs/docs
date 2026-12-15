@@ -56,6 +56,10 @@ That needs no `auth-config`: put the key in `url`. The key is now part of the UR
 treat the whole config (and any rendered endpoint URL the dashboard prints) as a
 bearer credential.
 
+An encoded slash (`%2F`) in the key reaches the node as written. Up to v1.8.0, REST
+requests and Tendermint RPC URI requests (a `GET` such as `/status`) decode the URL's
+path first, so the node gets a `/` there instead.
+
 ## Keeping secrets out of YAML
 
 The router reads YAML **literally**. It does not expand `${ENV}` itself, so you render
