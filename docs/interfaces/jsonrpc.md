@@ -44,7 +44,7 @@ instead of copied from your request.
 | A batch larger than `--max-batch-request-size` (default: no limit) | `429` | Code `429`, `Batch request size exceeded`, `id: 1` |
 | An empty batch, or a batch element whose `params` is not an array or an object | `500` | `-32000` with the reason |
 | XRP Ledger: `submit` or `submit_multisigned` inside a batch | `400` | `-32600` `Invalid Request`, asking you to send it as a single request |
-| A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, that no write in it needs | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
+| A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, unless every write in it needs that add-on too | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
 
 The full shape of these replies is under [Replies the router writes](#replies-the-router-writes).
 
@@ -161,9 +161,10 @@ node answered, or for a write (see [Writes](#writes)).
   element makes the reply an answer, a node whose reads succeeded can answer you even if
   its write failed. Check the result of every element.
 - A batch that holds a write and a request that needs an add-on, such as
-  `debug_traceTransaction`, that no write in it needs is refused, and nothing is sent.
-  You get a `200` with `Router-Write-Outcome: not_sent` and `-32090` (`REQUEST_REFUSED`)
-  for each request in it that has an `id`. Send the write in its own request.
+  `debug_traceTransaction`, is refused unless every write in it needs that add-on too,
+  and nothing is sent. You get a `200` with `Router-Write-Outcome: not_sent` and `-32090`
+  (`REQUEST_REFUSED`) for each request in it that has an `id`. Send each write in its own
+  request.
 
 ## Writes
 
