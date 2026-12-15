@@ -50,9 +50,10 @@ Cosmos gateway or the Substrate sidecar, is read on the chains that run it.
 *Counts against the node* means the reply is evidence that the node is broken: the node is
 marked unhealthy and its consecutive-failure count goes up (see
 [`--bench-after`](../reference/cli.md#retry-timeout-failover)).
-On a read, a reply that counts against the node and whose body is a JSON object is counted
-only once another node answers the same request, and not at all when no node does. A read
-whose every error is such a reply can make one more attempt past the retry limit, its
+On a read, three faults are counted only once another node answers the same request, and not
+at all when no node does: a reply that counts against the node and whose body is a JSON
+object, a [redirect not followed](#redirects), and a [2xx that is not JSON](#a-2xx-that-is-not-json).
+A read whose every error is one of these can make one more attempt past the retry limit, its
 [deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). A `502`, `504`,
 `522` or `524`, or a status in the *Any other 5xx* row, is counted at once, whatever the
 body, and leads to no deciding attempt. Up to v1.8.0 a reply that counts against the node was
@@ -152,7 +153,9 @@ have run: when no node accepts the write, the caller gets the router's `500` wit
 A broadcast the spec does not list keeps any 2xx body as its answer.
 
 On a read, a redirect not followed and a 2xx that is not JSON count against the node's
-consecutive-failure count only once another node answered the same request. On a write, or
+consecutive-failure count only once another node answered the same request, and a read whose
+every error is one of them can make its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). On a write, or
 a broadcast the spec does not list, a redirect not followed counts at once.
 
 ## Statuses the router retries on another node
