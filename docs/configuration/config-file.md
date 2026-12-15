@@ -230,9 +230,10 @@ and `/v3` on TON. A request for one of those APIs goes to a URL that serves its 
   written. A query that only spells the path does not count:
   `https://node.example/api?next=/v2` serves `/v2` at `https://node.example/api/v2?next=/v2`.
 
-Such a URL still serves the spec's other paths under its own path: `https://node.example/api/v2`
-serves `/v3` at `https://node.example/api/v2/v3`. To serve each path from a URL of its own, set
-`internal-path` on each URL:
+Such a URL still gets the spec's other paths under its own path: for `/v3`, the router dials
+`https://node.example/api/v2` as `https://node.example/api/v2/v3`, a URL most nodes do not serve.
+On TON, `/v3`'s chain-id check then fails at startup, so that URL serves no `/v3` requests. To
+serve each path from a URL of its own, set `internal-path` on each URL:
 
 ```yaml
     node-urls:
