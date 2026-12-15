@@ -211,7 +211,7 @@ Across providers:
 
 The router's own checks still reach every URL, whatever its list. When it loads a provider, and again at each full verification pass ([`--verifications-interval`](../reference/cli.md#lifecycle-health)), it verifies each URL with its chain's checks (on Ethereum, `eth_chainId`, `eth_getCode` and `eth_getBlockByNumber`), and it reads each URL's chain head (`eth_blockNumber`) while it runs. A URL whose node answers only its listed methods fails that verification and is dropped. A URL with a `methods` list must also answer its chain's verification and head methods.
 
-WebSocket URLs and subscriptions do not read the list: a `wss://` URL with a list still receives subscriptions such as `eth_subscribe`.
+Subscriptions read the list too, by the same rules among the provider's URLs that carry subscriptions (its `ws(s)://` URLs, or every URL of a gRPC provider). A `ws(s)://` URL whose list does not name the subscribe method (`eth_subscribe`, or the chain's other subscription methods) never receives that subscription. While a `ws(s)://` URL that names it is in rotation, the provider's `ws(s)://` URLs with no list do not receive it either. On gRPC, a streaming method goes only to URLs that may take it by the same rules. Routers up to v1.8.0 do otherwise: a `ws(s)://` or gRPC URL with a list still receives every subscription.
 
 ### `internal-path` - the URL for each path of the spec
 
