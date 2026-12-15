@@ -186,10 +186,12 @@ from ordinary traffic, or a transaction-submit service your spec defines as an a
 
 ```yaml
     node-urls:
-      - url: "https://full-node.example.com"
-      - url: "https://call-node.example.com"
+      - url: "https://eth-node.example.com"
+      - url: "https://eth-node.example.com:8551"  # the same node's second RPC port, kept for calls
         methods: ["eth_call", "eth_estimateGas"]
 ```
+
+The URLs of one provider entry are one node, and the router reads them that way (see [Verification and head reads follow the list](#verification-and-head-reads-follow-the-list)). A URL that reaches another node, such as a separate node kept for calls, goes in an entry of its own.
 
 Routers before v1.7.2 send every method to any URL of the provider, whatever its list.
 
@@ -209,7 +211,25 @@ Across providers:
 - A [sticky session](sticky-sessions.md#a-method-the-sessions-node-has-no-url-for) whose provider has no URL for a request's method keeps its provider. That request is served by a provider with a URL for the method, picked for that request alone. This holds with and without `--shared-state`. Routers up to v1.7.6 [do otherwise](sticky-sessions.md#a-method-the-sessions-node-has-no-url-for).
 - `router-select-provider` naming a provider with no URL for the method is refused. With [`router-select-provider-allow-retry: true`](../api/directives.md#pin-to-a-specific-node), the request goes to the rest of the pool. Routers up to v1.7.6 refuse it even with that header.
 
-The router's own checks still reach every URL, whatever its list. When it loads a provider, and again at each full verification pass ([`--verifications-interval`](../reference/cli.md#lifecycle-health)), it verifies each URL with its chain's checks (on Ethereum, `eth_chainId`, `eth_getCode` and `eth_getBlockByNumber`), and it reads each URL's chain head (`eth_blockNumber`) while it runs. A URL whose node answers only its listed methods fails that verification and is dropped. A URL with a `methods` list must also answer its chain's verification and head methods.
+#### Verification and head reads follow the list
+
+The router verifies each URL when it loads a provider, and again at each full verification pass ([`--verifications-interval`](../reference/cli.md#lifecycle-health)), with its chain's checks: on Ethereum, `eth_chainId`, `eth_getCode` and `eth_getBlockByNumber`, some of them measured from the head it reads with `eth_blockNumber`. A URL is not sent a check whose method its list leaves out when another URL of its entry runs the same check, on the same path and connection type. It takes that URL's result from the same pass:
+
+- A pass admits it. A wrong value, such as a block the node has pruned, refuses it with the other URL.
+- A node that does not know the method costs it nothing: its list already keeps that method off it.
+- A result that says nothing about the node is not taken: the other URL could not be reached, timed out, or answered with an HTTP error such as a gateway's `503`. Nor is any result from a URL that failed its own chain check. The URL is then asked the check itself.
+
+Every URL is asked its own chain check (`eth_chainId` on Ethereum, `network` on Bitcoin, `genesis` on CometBFT chains), whatever its list, and a URL on another chain is refused. A URL whose node does not know the chain check's method passes only when another URL of its entry passed that check in the same pass. Otherwise it is refused, because its chain cannot be verified.
+
+When the router asks a URL a check its list leaves out:
+
+- **The node does not know the method** (JSON-RPC `-32601`, gRPC `UNIMPLEMENTED`, HTTP `501`): the URL stays in rotation for its listed methods, and the check is reported as a warning, not a failure. The chain check is the exception above.
+- **A wrong value** refuses the URL.
+- **An answer that decides nothing** (a timeout, an HTTP error status, an error reply that is not method-unknown): when the router loads the provider, it holds the URL out of rotation, with [`rpc_endpoint_url_out_of_rotation`](../reference/metrics.md) `reason="verification-inconclusive"`. The URL is lent only as a route's last URL, and its replies are never cached. At a later pass the URL keeps the state it had: in rotation, held or refused. Either way the check is asked again on the verification backoff.
+
+A URL whose list leaves out the head method (`eth_blockNumber` on Ethereum) is not polled for its head while another URL of its entry reads it. The provider's head comes from that URL, and the URL shows `rpc_endpoint_url_block_tracking` `0` and has no `rpc_endpoint_url_latest_block` series. When every URL of the entry leaves the head method out, the first of them in the config is polled for the rest.
+
+Up to v1.8.0, every check and every head read goes to every URL, whatever its list: a URL whose node answers only its listed methods fails verification and is dropped.
 
 WebSocket URLs and subscriptions do not read the list: a `wss://` URL with a list still receives subscriptions such as `eth_subscribe`.
 
