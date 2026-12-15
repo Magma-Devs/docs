@@ -232,6 +232,15 @@ served like a `POST`.
 - **Unsubscribe.** Send the chain's unsubscribe method with your id. You can remove only
   your own subscription. The node is told only when the last client leaves. Closing the
   WebSocket ends all your subscriptions.
+- **When the node's URL leaves rotation** and stays out for the head-stall grace (6 of the
+  chain's block times, at least 30 seconds) while another node could take the
+  subscription, the router closes your WebSocket with code `1013` (`upstream left
+  rotation, subscribe again`). That ends your other subscriptions on it too: reconnect and
+  subscribe again, and the router places them on a node in rotation. A subscription that
+  submits a transaction gets its last notification instead, saying its outcome is unknown,
+  and a WebSocket that carries one stays open until it carries none. See
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, a subscription stays on its node.
 - **When the node's connection drops**, the router reconnects and subscribes again with
   the same method and params. You keep your id. The router gives up when the reconnect or
   the new subscribe fails, or after more than 5 restores without progress; a restore that
