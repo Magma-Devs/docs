@@ -31,7 +31,7 @@ A method that is slower than its window still succeeds, as long as it answers wi
 
 A node that has still not answered when the overall budget runs out counts as unresponsive and loses score. A node that was cancelled because another node answered first is not penalized.
 
-If a write (for example `eth_sendRawTransaction`) ends before any node answers, the reply says the transaction's status is unknown, not that it failed. On JSON-RPC and Tendermint RPC it is HTTP 200 with the router's error `-32096` and `Router-Write-Outcome: unknown`; on REST it is HTTP 500 (`transaction status unclear`). The write may already have been broadcast, so check on-chain before you resubmit it. See [what the caller gets](backup.md#what-the-caller-gets-when-neither-tier-can-serve).
+If a write (for example `eth_sendRawTransaction`) ends before any node answers, the reply says the transaction's status is unknown, not that it failed. On JSON-RPC and Tendermint RPC it is HTTP 200 with the router's error `-32096` and `Router-Write-Outcome: unknown`; on REST it is HTTP 500 with the router's error `OUTCOME_UNKNOWN` and `Router-Write-Outcome: unknown` (routers up to v1.8.0 answered `transaction status unclear`). Either way the reply carries `Router-Tx-Hash` when the router knows the transaction's hash. The write may already have been broadcast, so check on-chain before you resubmit it. See [what the caller gets](backup.md#what-the-caller-gets-when-neither-tier-can-serve) and [On REST](backup.md#on-rest).
 
 ## The header override
 

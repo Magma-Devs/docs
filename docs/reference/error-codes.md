@@ -213,8 +213,11 @@ matcher looks for.
 | 2015 | `NODE_BAD_GATEWAY` | Bad gateway from node | Yes | HTTP 502 |
 | 2016 | `NODE_UNAUTHORIZED` | Upstream rejected the router's credentials on JSON-RPC or gRPC; another node's credentials may work | Yes | HTTP 401 on JSON-RPC and gRPC. A REST HTTP 401 is 2018 |
 | 2017 | `NODE_DATA_NOT_HELD` | Node does not hold the requested data: pruned, not seen yet, or never existed | Yes | REST HTTP 404; gRPC 5 (`NOT_FOUND`), gRPC 11 (`OUT_OF_RANGE`) |
-| 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule, proxy auth, protocol, region; another node may serve it | Yes | REST HTTP 401, 402, 403, 407, 426, 451 |
+| 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule; another node may serve it | Yes | REST HTTP 401, 402, 403 (and 407, 426, 451 on a write) |
 | 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped, and by CometBFT's `broadcast_tx_commit` for a transaction that passed `CheckTx` but was not committed within the node's timeout. The transaction may still land; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`); Tendermint RPC -32603 `timed out waiting for tx to be included in a block` |
+| 2020 | `NODE_UNRECOGNIZED_ERROR` | Node answered with an error the router has no rule for: on GraphQL, an error with no code or an unknown code inside a 200, or a 4xx no rule names; on a REST read, a bare 409, a 407, 426 or 451, any other 4xx and any reply no rule reads; a Tron servlet error no Tron rule names. Another node may serve it, and the node that answered is not blamed | Yes | GraphQL and REST statuses no rule names |
+| 2021 | `NODE_URL_REFUSED` | The node url does not serve the interface as configured: an HTTP 404 or 405, or a redirect, on GraphQL's one url; a REST redirect the router does not follow | Yes | HTTP 3xx; GraphQL HTTP 404, 405 |
+| 2022 | `NODE_UNLISTED_SERVER_ERROR` | HTTP 5xx that no status rule names (REST) | Yes | REST HTTP 505-511, 528, 529, 531-599 |
 | 2101 | `NODE_BITCOIN_WARMUP` | Node still warming up (Bitcoin -28) | Yes | - |
 | 2102 | `NODE_BITCOIN_INITIAL_DOWNLOAD` | Node in initial block download (Bitcoin -10) | Yes | - |
 | 2103 | `NODE_BITCOIN_NOT_CONNECTED` | Node has no peers (Bitcoin -9) | Yes | - |
@@ -223,6 +226,7 @@ matcher looks for.
 Codes 2001, 2002, 2008, 2009, 2010, 2016 and 2018 are **node refusals**, and 2012,
 2013 and 2017 are **data not held**. Both groups are retried on another node without
 blaming the node that answered; see [Retry, CU, and caching](#retry-cu-and-caching).
+Code 2020 is retried without blame too.
 On REST, the status-to-code map is on the [REST](../interfaces/rest.md#how-the-router-reads-a-rest-reply) page.
 
 ---
@@ -376,7 +380,13 @@ node refuses, the caller gets the first refusal unchanged, with HTTP 200 and
 `router-identified-node-error: true` (see
 [Response headers](../api/directives.md#response-headers)). A refusal is
 non-retryable and is **not** charged against the node that sent it: it is about the
-transaction or the chain, not the node's health.
+transaction or the chain, not the node's health. On REST, a refusal such as an account
+sequence mismatch that comes back while another node's copy may have run (that node
+answered a `5xx`, a `429` or a `409`, for example, or never answered) gives the caller
+`OUTCOME_UNKNOWN` instead, because that copy may hold the transaction. A node that answers it already holds
+the transaction (code 19) is passed back as before, even beside another node's `5xx`. See
+[What the caller gets on REST](../configuration/failover/backup.md#on-rest). This is so on
+routers built after v1.8.0.
 
 Tendermint RPC `broadcast_tx_sync` and `broadcast_tx_commit` (its `check_tx`), and gRPC
 `BroadcastTx`, are read the same way, with the same codes. Only these broadcasts are read this
