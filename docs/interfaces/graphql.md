@@ -215,7 +215,7 @@ for a query that does not parse, `REQUEST_REFUSED` for any other refusal, and
 | A write no copy of which made a connection | `502` | `NO_PROVIDER_ANSWER`, with `write_outcome: not_sent` and `tx_hash` |
 | A read no node sent any reply to (connection refused or dropped) | `502` | `NO_PROVIDER_ANSWER` |
 | A read every node timed out on | `504` | `NO_PROVIDER_ANSWER` |
-| No node can take the request | `500` | None. The body is `{"error": "..."}`, not a GraphQL document. A write also gets `Router-Write-Outcome: not_sent`. |
+| No node can take the request | `500` | None. The body is `{"error": "..."}`, not a GraphQL document. A write also gets `Router-Write-Outcome: not_sent`. When [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the router cannot use for the request, the text in it is the router's sentence alone, such as `Selected provider not available`. |
 
 On a read, a `429` from a node's vendor is a node reply, and reaches you as the node sent it.
 
