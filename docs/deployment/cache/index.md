@@ -103,14 +103,16 @@ with different ids shares one entry. The cache stores:
 
 What is **not** cached: writes (`eth_sendRawTransaction` and similar), pending/`latest`
 mutable state beyond its short TTL, a JSON-RPC or
-Tendermint RPC reply whose `result` is `null` or `[]` (or a batch that includes one), and the answer to a request pinned to a node with
+Tendermint RPC reply whose `result` is `null` or `[]` (or a batch that includes one), a batch reply with a failed element or with a different number of elements than the request (a batch that holds a notification, for example), and the answer to a request pinned to a node with
 [`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) or
 [`router-stickiness`](../../api/directives.md#keep-a-session-on-one-node). A `null` or `[]`
 can be a lagging node's answer for data it has not seen yet, so the caller that asked gets
 it and the cache never does: a repeat of such a read reaches a node again. The same goes
 for a REST reply that answers nothing (`null`, `{}`, or only an error) for a block at or
 below the router's tip, and for a GraphQL reply with an error or with a root field that is
-`null` or `[]`. A pinned node's answer is that node's view, not the chain's. Each chain's
+`null` or `[]`. A pinned node's answer is that node's view, not the chain's. A batch with a
+failed element that is already in the cache, written by an older router or another
+writer, is passed over on either tier and the request goes to a node. Each chain's
 [spec](../../reference/chains/specs.md) categories decide which methods can be cached at
 all. It is not a setting on the cache.
 
