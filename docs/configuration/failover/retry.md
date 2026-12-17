@@ -99,7 +99,9 @@ skips it for the rest of this relay, and for later relays, until the hold-off ex
   error, its hold-off and strike count are cleared.
 - **You still get an answer.** If every candidate is held off, the router uses the one
   whose hold-off expires soonest. The router never creates its own `429` for the client,
-  and never forwards `Retry-After`. A `router-select-provider` pin and existing sticky
+  and never writes its own `Retry-After`: a node's answer that goes back to the client
+  carries the node's own `Retry-After` as it came, never the hold-off the router computed.
+  A `router-select-provider` pin and existing sticky
   sessions bypass the hold-off, because an explicit request takes priority.
 
 The same hold-off also covers spec re-verification, recovery probes and WebSocket
