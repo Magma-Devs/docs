@@ -289,11 +289,9 @@ reply is filtered the same way when it is served, from either cache tier.
 A failed answer, a `5xx` or a `429`, that a node sends in a content coding (`gzip`, `deflate`,
 `br`, `zstd`, or several of them) is decoded before the router reads it, and the router's
 decode of it is bounded at 1 MiB across its codings. On REST and GraphQL a `501` is not a
-failed answer. A failed answer goes back in the node's coding, with the node's
-`Content-Encoding`, while the router has left its body as the node sent it. When the router
-changed the body, it goes back decoded, without a `Content-Encoding`. A coding name the router
-does not know, on a body that is JSON as it came, is read as no coding, and the reply goes
-back without a `Content-Encoding`.
+failed answer. A failed answer goes back decoded, without a `Content-Encoding`, whatever
+coding the node sent it in. A coding name the router does not know, on a body that is JSON as
+it came, is read as no coding.
 
 The router cannot check a failed answer it cannot decode, so it never forwards one: a coding
 it does not decode, a body that does not decode as its `Content-Encoding` says, or one whose
