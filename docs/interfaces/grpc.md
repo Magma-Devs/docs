@@ -144,6 +144,15 @@ are read by Sui's own rules. `FAILED_PRECONDITION` is `CHAIN_DOUBLE_SPEND` (3015
 does not count against the node. `RESOURCE_EXHAUSTED` is `NODE_RATE_LIMITED` (2005), even
 without a retry delay. What reaches you for either is in [Writes](#writes).
 
+On a Cosmos SDK chain, an `UNKNOWN` reply to `cosmos.tx.v1beta1.Service/BroadcastTx` whose
+message starts with the Cosmos SDK's own `codespace <codespace> code <code>: ` is the node
+refusing the transaction. It gets the code a `BroadcastTx` refusal with that codespace and
+code gets: for example `codespace sdk code 2: tx parse error`, which celestia-app answers
+for bytes that do not decode as a transaction, is `CHAIN_TX_REJECTED` (3014). None is
+retried or counts against the node. Any other `UNKNOWN` follows the table below. What
+reaches you is in [Writes](#writes). Up to v1.8.1, such an `UNKNOWN` was `UNKNOWN_ERROR`
+(0), retried, and it lowered the node's availability score.
+
 The general rules follow, and the first match decides. *Counts against the node* means
 the reply is evidence that the node is broken: the node is marked unhealthy and its
 consecutive-failure count goes up (see [`--bench-after`](../reference/cli.md)).
@@ -165,7 +174,7 @@ consecutive-failure count goes up (see [`--bench-after`](../reference/cli.md)).
 | `INTERNAL` (13), `DATA_LOSS` (15) | `NODE_INTERNAL_ERROR` (2003) | Yes | Yes |
 | `DEADLINE_EXCEEDED` (4), sent by the node before the router's deadline | `NODE_GATEWAY_TIMEOUT` (2014) | Yes | Yes |
 | `CANCELED` (1), sent by the node before the router's deadline | `NODE_SERVER_ERROR` (2004) | Yes | Yes |
-| Any other status, for example `PERMISSION_DENIED` (7), `UNAUTHENTICATED` (16), or `RESOURCE_EXHAUSTED` (8) without a retry delay | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
+| Any other status, for example `PERMISSION_DENIED` (7), `UNAUTHENTICATED` (16), `RESOURCE_EXHAUSTED` (8) without a retry delay, or an `UNKNOWN` (2) that no rule above reads | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
 
 \* Retried on another node, except for a method the spec does not list: then the first
 refusal is the answer.
@@ -241,6 +250,12 @@ reply for whether the transaction may have run:
 
 - A `BroadcastTx` refusal with code `5` in codespace `sdk` (insufficient funds) shows it
   did not run. Any other refusal code may not be final.
+- On a Cosmos SDK chain, a `BroadcastTx` `UNKNOWN` saying
+  `codespace sdk code 2: tx parse error` shows it did not run: no node could decode the
+  bytes as a transaction. When every node answers that, you get one node's `UNKNOWN` as
+  it sent it, with `router-write-outcome: rejected`. Up to v1.8.1 you got the router's
+  `UNKNOWN`, with `router-write-outcome: unknown`. An `UNKNOWN` with any other code may
+  not be final.
 - On `BroadcastTx` and `SendBlockItem`, a node's `PERMISSION_DENIED`, `UNAUTHENTICATED`,
   or `RESOURCE_EXHAUSTED` for a request larger than the node accepts, shows it did not
   run. On Sui, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `UNIMPLEMENTED`, an

@@ -107,12 +107,15 @@ then the general JSON-RPC rules.
   `-32603` `Internal error` and the reason in `data`, inside a `200` or under a `5xx`.
   The router reads the reason. A pruned height (`height 5 is not available, lowest
   height is 1000`) is `CHAIN_STATE_PRUNED` and is asked of another node. A transaction
-  already in the mempool (`tx already exists in cache`) is `CHAIN_TX_ALREADY_KNOWN`. A
-  full mempool, a transaction that is too large, a height above the chain's, an unknown
-  transaction and a `broadcast_tx_commit` that timed out waiting for its block have rows
-  too. A node whose configuration leaves out what you asked for (`transaction indexing is
-  disabled`, `node is not persisting abci responses`), or that does not hold it for that
-  height (`could not find results for height #5`), is asked of another node. `genesis
+  already in the mempool (`tx already exists in cache`) is `CHAIN_TX_ALREADY_KNOWN`. Bytes
+  that do not decode as a transaction, which celestia-app answers with the Cosmos SDK's
+  reason ending in `tx parse error`, are `CHAIN_TX_REJECTED` (3014); up to v1.8.1 they
+  were `NODE_INTERNAL_ERROR`. A full mempool, a transaction that is too large, a height
+  above the chain's, an unknown transaction and a `broadcast_tx_commit` that timed out
+  waiting for its block have rows too. A node whose configuration leaves out what you
+  asked for (`transaction indexing is disabled`, `node is not persisting abci
+  responses`), or that does not hold it for that height (`could not find results for
+  height #5`), is asked of another node. `genesis
   response is large, please use the genesis_chunked API instead` is
   `CHAIN_RESPONSE_TOO_LARGE` (3208): every node answers it alike, so the first node's
   reply answers you. None of these counts against the node. A request that is wrong on every node,
