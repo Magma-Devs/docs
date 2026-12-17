@@ -286,19 +286,20 @@ node's failed answer over HTTP, such as its `429` or a `503`, it carries the nod
 the router writes itself never carries one. The `Date` header is the router's own. A cached
 reply is filtered the same way when it is served, from either cache tier.
 
-A failed answer a node sends in a content coding (`gzip`, `deflate`, `br`, `zstd`, or several
-of them) is decoded before the router reads it, up to 1 MiB across all its codings. It goes
-back in the node's coding, with the node's `Content-Encoding`, while the router has left its
-body as the node sent it. When the router changed the body, for one to take a credential out
-of it, the body goes back decoded, without a `Content-Encoding`. A coding name the router does
-not know, on a body that is JSON as it came, is read as no coding, and the reply goes back
-without a `Content-Encoding`.
+A failed answer, a `5xx` or a `429`, that a node sends in a content coding (`gzip`, `deflate`,
+`br`, `zstd`, or several of them) is decoded before the router reads it, and the router's
+decode of it is bounded at 1 MiB across its codings. On REST and GraphQL a `501` is not a
+failed answer. A failed answer goes back in the node's coding, with the node's
+`Content-Encoding`, while the router has left its body as the node sent it. When the router
+changed the body, it goes back decoded, without a `Content-Encoding`. A coding name the router
+does not know, on a body that is JSON as it came, is read as no coding, and the reply goes
+back without a `Content-Encoding`.
 
 The router cannot check a failed answer it cannot decode, so it never forwards one: a coding
-it does not decode, a body that does not decode as its `Content-Encoding` says, or one that
-decodes to more than 1 MiB. A `429` goes back as the node's `429`, with its `Retry-After` and
-no body. Any other status counts as no answer: the router tries another node, and answers
-`502` with its own `NO_PROVIDER_ANSWER` error when none answers.
+it does not decode, a body that does not decode as its `Content-Encoding` says, or one whose
+decode by the router runs past 1 MiB. A `429` goes back as the node's `429`, with its
+`Retry-After` and no body. A `5xx` counts as no answer: the router tries another node, and
+answers `502` with its own `NO_PROVIDER_ANSWER` error when none answers.
 
 ## Operator restrictions
 
