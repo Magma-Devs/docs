@@ -97,9 +97,9 @@ Starting points. Tune the thresholds to your traffic.
 | High error ratio | error-ratio recipe `> 0.05 for 5m` | Something broke upstream or in config. |
 | Latency regression | p99 recipe `> 2000 for 10m` | Tail latency degraded. |
 | Upstream out of rotation | `max_over_time(smartrouter_csm_provider_blocked[5m]) == 1` | The router blocked a configured upstream, or none of its urls can take a request right now. Use the window rather than `for`: when every upstream of a chain is out, the router releases them all so it has something to serve from, and the instant value can read `0` in the middle of an outage. |
-| Upstream failing a spec check | `time() - min by (spec, apiInterface, provider, tier) (smartrouter_provider_verification_failed{scope="provider"}) > 1800` | A configured upstream has been out for 30 minutes because it fails a spec check (the gauge's `check` label says which). You have fewer upstreams than you configured. The series holds the time the failure started, so no `for` is needed. See [Spec verification failures](#spec-verification-failures). |
-| Chain dark | `smartrouter_endpoint_serving_tier == 0` | No upstream of the chain is registered to serve: every one failed its spec checks. See [Serving tier](#serving-tier). |
-| Backups only | `smartrouter_endpoint_serving_tier == 1` | Every primary failed its spec checks, and backups carry the chain. Restore a primary before a backup fails too. |
+| Upstream failing a spec check | `time() - min by (spec, apiInterface, provider, tier) (smartrouter_provider_verification_failed{scope="provider"}) > 1800` | A configured upstream has been out of rotation for 30 minutes because it fails a spec check, or because every one of its node urls is held for checks that decided nothing about its node (the gauge's `check` label says which check). You have fewer upstreams in rotation than you configured. The series holds the time the failure started, so no `for` is needed. See [Spec verification failures](#spec-verification-failures). |
+| Chain dark | `smartrouter_endpoint_serving_tier == 0` | No upstream of the chain has a url in rotation: every one failed its spec checks, or is served only by urls held for [checks that decided nothing](#checks-that-decide-nothing). A held url still takes a request no url in rotation can, so requests may still be answered. See [Serving tier](#serving-tier). |
+| Backups only | `smartrouter_endpoint_serving_tier == 1` | Every primary failed its spec checks or is served only by held urls, and backups carry the chain. Restore a primary before a backup fails too. |
 | Cache cold | hit-ratio recipe `< 0.2 for 30m` | The cache is misconfigured or bypassed. This is a cost and latency risk. |
 | RESP cache backend unreachable | `smartrouter_resp_cache_connected == 0 for 5m` | Redis/Valkey is down or rejecting auth. Relays still succeed through the upstreams, so nothing else alerts, but you pay for every read. |
 | Post-finality divergence | `increase(smartrouter_cross_validation_mismatch_total{finality="finalized"}[15m]) > 0` | A node disagreed on *finalized* data. This is a high-signal correctness alert. |
@@ -251,7 +251,7 @@ and split into **endpoint-scoped** (`rpc_endpoint_*`) and **router-scoped**
 | `rpc_endpoint_url_answered_until_seconds` | Gauge | as `rpc_endpoint_url_latest_block` | Unix time until which the url counts as answering: its last answer, a poll or a relay, plus max(2m, 6 × the interval its tracker polls at). Past it, the url has stopped answering. |
 | `rpc_endpoint_url_relays_serviced_total` | Counter | as `rpc_endpoint_url_latest_block` | Relays one node url of a provider answered, an answer carrying a node error included; the per-url counterpart of `rpc_endpoint_total_relays_serviced`. |
 | `rpc_endpoint_url_block_tracking` | Gauge | as `rpc_endpoint_url_latest_block` | `1` = the router tracks the url's head; `0` = not tracked by design (the url serves only add-on collections, and none of them declares a way to read the head). A url at `0` is not polled for its block, so its health is known only from the relays it serves. |
-| `rpc_endpoint_url_out_of_rotation` | Gauge | as `rpc_endpoint_url_latest_block`, plus `reason` | `1` while the url is out of rotation, with why: `unreachable` (requests got no answer), `node-error` (the node answered with its own failure), `head-stalled` (it answers, but its block stopped moving while another url moved on). The series exists only while the url is out. |
+| `rpc_endpoint_url_out_of_rotation` | Gauge | as `rpc_endpoint_url_latest_block`, plus `reason` | `1` while the url is out of rotation, with why: `unreachable` (requests got no answer), `node-error` (the node answered with its own failure), `head-stalled` (it answers, but its block stopped moving while another url moved on), `verification-inconclusive` (the url is held: its spec checks decided nothing about its node, or could not run, see [Checks that decide nothing](#checks-that-decide-nothing)). The series exists only while the url is out. |
 | `rpc_endpoint_url_out_of_rotation_exits_total` | Counter | as `rpc_endpoint_url_out_of_rotation` | Times the url went from in rotation to out, under the reason that took it out. Counts a hold shorter than a scrape too. |
 | `rpc_endpoint_fetch_latest_fails` | Counter | `spec`, `apiInterface`, `endpoint_id` | Latest-block fetch failures. An **event** counter, not a request counter. |
 | `rpc_endpoint_fetch_block_fails` | Counter | `spec`, `apiInterface`, `endpoint_id` | Failed specific-block fetches. |
@@ -374,10 +374,16 @@ counted by the two totals, so the count of upstreams at `1` can exceed their sum
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_endpoint_serving_tier` | Gauge | `spec`, `apiInterface` | Which upstreams the router has registered to serve: `2` at least one primary, `1` only backups, `0` none, so the chain is dark. |
+| `smartrouter_endpoint_serving_tier` | Gauge | `spec`, `apiInterface` | Which upstreams the router has registered to serve from a url in rotation: `2` at least one primary, `1` only backups, `0` none, so the chain is dark. |
 
 It moves when an upstream is taken out or comes back after its spec checks: at startup, at
-a full verification pass, or at a verification retry. An upstream that was serving is taken out
+a full verification pass, or at a verification retry. An upstream every node url of which is
+held, because its checks decided nothing about its node, counts as none: it stays registered,
+and its urls still take a request no url in rotation can, but nothing proves it serves (see
+[Checks that decide nothing](#checks-that-decide-nothing)). So a chain whose only upstream
+answers its checks with `500` reads `0` while requests still reach that upstream, and a held
+primary beside a backup that passes reads `1`. The tier comes back once a held url's checks
+pass. An upstream that was serving is taken out
 at the second failing run in a row, usually the retry about 30 seconds after the full pass that
 first found it failing (see [Spec verification failures](#spec-verification-failures)). It does not follow
 rotation: it stays `2` while blocked primaries leave every request to the backups. Watch
@@ -411,13 +417,13 @@ the router logs a warning that names it.
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
 | `smartrouter_provider_verification_failed` | Gauge | `spec`, `apiInterface`, `provider`, `tier`, `scope`, `service`, `check`, `severity` | One series per check an upstream is failing, while the router keeps something switched off for it or the check is a `Warning`. The value is the unix time, in seconds, the failure started. For a node url or an upstream taken out at a re-check, that is the run that took it out, the second in a row (see below). The first failed run shows only in [`/debug/verification`](#verification-state-on-the-debug-server), as its retry's `pendingSince`. The series is removed when the check passes again. |
-| `smartrouter_provider_verification_check_failures_total` | Counter | as `smartrouter_provider_verification_failed` | Failed check runs, one per run, including a first failure the router forgives (see below). A retry counts only the checks it ran. A run the upstream answered with a rate limit decided nothing and is not counted. Neither is `missing-url` nor `not-run`, because neither ran a check. |
+| `smartrouter_provider_verification_check_failures_total` | Counter | as `smartrouter_provider_verification_failed` | Failed check runs, one per run, including a first failure the router forgives (see below). A retry counts only the checks it ran. A run the upstream answered with a rate limit decided nothing and is not counted. Neither is any other [check that decided nothing](#checks-that-decide-nothing) about the node, such as one that met a `5xx` or a timeout. Nor is `missing-url` or `not-run`, because neither ran a check. |
 
 | Label | Values |
 | --- | --- |
 | `provider` | The upstream's configured name. No series carries a node url. |
 | `tier` | `static` for a primary upstream, `backup` for a backup. |
-| `scope` | What the failure switched off. `provider`: the whole upstream is out of rotation, because it failed at startup or a later re-check took it out. `service`: the upstream still serves, but without the add-on or extension in `service`. `url`: the upstream still serves, but one of its node urls was refused: the whole url when `service` is empty, else only for `service`, which another url of the upstream still serves. `none`: a `Warning` check is failing, and nothing was switched off. |
+| `scope` | What the failure switched off. `provider`: the whole upstream is out of rotation, because it failed at startup, a later re-check took it out, or every one of its node urls is held for [checks that decided nothing](#checks-that-decide-nothing). A held upstream stays registered, and its urls still take a request no url in rotation can; its `check` is the check that held its first held url. `service`: the upstream still serves, but without the add-on or extension in `service`. `url`: the upstream still serves, but one of its node urls was refused: the whole url when `service` is empty, else only for `service`, which another url of the upstream still serves. `none`: a `Warning` check is failing, and nothing was switched off. |
 | `service` | The add-on or extension that was switched off (`archive`, `debug`, ...), or `websocket` for the upstream's subscriptions (see [The websocket](#the-websocket-as-its-own-part) below). For `scope="none"`, the add-on or extension the failing check covers. Empty for `scope="provider"`, for an http(s) url refused whole, and for a basic check. |
 | `severity` | What the failure cost, which is not always the check's own severity. `Fail` when it took an http(s) node url or the whole upstream out. `PartialFail` when it switched off only `service`, so a ws(s) url refused by a `Fail` check reads `PartialFail`. `Warning` when it switched off nothing. |
 | `check` | The spec check that failed, by the name the spec gives it (`chain-id`, `pruning`, ...). These are the names [`skip-verifications`](../configuration/config-file.md#node-urls-per-url-options) takes. Or one of the names in the next table. |
@@ -429,7 +435,7 @@ the router logs a warning that names it.
 | `latest-block` | A check needs the url's latest block, and reading it failed. |
 | `unsupported-addon` | The node url names an add-on the chain's spec does not define. The router ignores that name, and the url serves the rest. The series carries the name as `service`. Only a url that serves its add-ons alone (`standalone-addons`) and names no add-on the spec defines is refused whole, as `unknown`, because it has nothing left to serve. |
 | `missing-url` | Always `service="websocket"`, `scope="service"`, `PartialFail`: the upstream has no ws(s) url on a chain with subscriptions. It serves everything else over http. Nothing ran and no retry is scheduled, because only a config change can fix it. The gauge shows it, the counter never does. |
-| `not-run` | The check never started, because the upstream's checks ran out of time first. It says nothing about the check itself, so it takes away nothing that was serving: an upstream that serves keeps its place, an add-on keeps the result of the run before, and an upstream out of rotation keeps the check it last failed. At startup, a node url whose basic checks did not run is refused, and an add-on whose check did not run is served unchecked. |
+| `not-run` | The check never started, because the upstream's checks ran out of time first. It says nothing about the check itself, so it takes away nothing that was serving: an upstream that serves keeps its place, an add-on keeps the result of the run before, and an upstream out of rotation keeps the check it last failed. At startup, a node url whose basic checks did not run is refused, and an add-on whose check did not run is served unchecked. Also an add-on or extension check that [decided nothing](#checks-that-decide-nothing) about the node at startup: its add-on is switched off on that url until the check passes. |
 | `rate-limited` | The upstream has been out since startup, and so far it has only answered with rate limits. The gauge shows it, the counter never does. |
 | `unknown` | No check is named for the failure: the upstream is out of rotation with no check on record, or a url was refused for a reason no check names, such as a `standalone-addons` url left with nothing to serve. |
 
@@ -451,8 +457,11 @@ the router logs a warning that names it.
   check of the upstream.
 - The full pass still runs every check, and counts as a retry for each check it finds
   failing. So at the longest wait, a failing check runs about once per full-pass interval.
-- While a chain has nothing serving, every upstream out of rotation is retried with all its
-  checks, from 2 seconds, doubling up to 3 minutes.
+- A check that [decided nothing](#checks-that-decide-nothing) about the node is retried on the
+  same schedule, until it passes or fails.
+- While a chain is dark (its [serving tier](#serving-tier) reads `0`), every upstream out of
+  rotation, and every one served only by held urls, is retried with all its checks, from 2
+  seconds, doubling up to 3 minutes.
 - A `Warning` check and an add-on name the spec does not define get no retry of their own: the
   next full pass checks them again. A missing websocket url is not retried at all.
 
@@ -498,6 +507,34 @@ an alert on it needs no `for`. Keep the threshold above `--verification-retry-ma
 pass.
 `scope!="none"` leaves out `Warning` checks, which switch nothing off.
 
+##### Checks that decide nothing
+
+A check passes when the node answers with the spec's value. It fails when the node answers
+with another value, or says it does not know the method. Any other reply decides nothing about
+the node: a `5xx`, a timeout, a transport failure such as a refused connection or a host that
+does not resolve, a body that is not the protocol's shape, an error reply other than "method
+not found", or a failed read of the latest block. A `401`, `402` or `403` is not one of them:
+the node refused the router, and the url is left out.
+
+A check that decided nothing takes away nothing that serves. It is not counted on
+`smartrouter_provider_verification_check_failures_total`, and it is retried on the check's
+schedule (see **Retries** above):
+
+- **At startup** the node url is held. It is out of rotation, asked only when no url in
+  rotation can take a request, and its replies are never cached. It shows on
+  `rpc_endpoint_url_out_of_rotation` with `reason="verification-inconclusive"`, not as a
+  `scope="url"` series. An upstream with no other url is admitted on it. An add-on or extension
+  check that decides nothing switches off only that add-on on the url, as `not-run`.
+- **At a re-check** the url keeps the state it had: in rotation, held or refused. An add-on
+  keeps what the run before left it, and the upstream moves no closer to being taken out.
+- **A held url enters rotation only when its checks pass.** If its node fails a check outright
+  instead, the url is refused at that run. The second run in a row described above is for a url
+  that was serving, and a held url was not.
+- **An upstream every url of which is held** counts out of the [serving tier](#serving-tier)
+  and is published with `scope="provider"`, but it stays registered (`inPairing` is `true`) and
+  its urls still take the requests no url in rotation can. A run that fails it outright takes
+  it out at once. Its series clears, and the tier comes back, once a held url's checks pass.
+
 ##### The websocket as its own part
 
 A ws(s) node url carries only subscriptions, so the router treats the websocket as one of the
@@ -524,6 +561,9 @@ Each change is logged once, not on every retry:
   and `previousCheck` when the failure moved from another check in the same `scope` and
   `service`.
 - `verification check passes again` at `info` level, with the same fields and `failedFor`.
+- At startup, one `verification_end` line per chain and interface sums up the verdicts. A url
+  held for [checks that decided nothing](#checks-that-decide-nothing) is listed by its
+  fingerprint under `urls_held`, and its upstream counts as admitted.
 
 No line carries a node url.
 
@@ -547,7 +587,7 @@ configured upstream with what it is failing and when each failing check is retri
 | Field | Meaning |
 | --- | --- |
 | `retryDelay`, `retryMaxDelay` | `--verification-retry-delay` and `--verification-retry-max-delay` as set. A `retryDelay` of `0s` means the default `30s`. |
-| `inPairing` | Whether the upstream is registered to serve. `false` for an upstream with a `scope="provider"` failure. An upstream that `smartrouter_csm_provider_blocked` shows blocked is still `true`. |
+| `inPairing` | Whether the upstream is registered to serve. `false` for an upstream taken out by a `scope="provider"` failure. `true` for one whose `scope="provider"` failure is that every one of its urls is held for [checks that decided nothing](#checks-that-decide-nothing): it stays registered. An upstream that `smartrouter_csm_provider_blocked` shows blocked is still `true`. |
 | `failing` | The series `smartrouter_provider_verification_failed` publishes for the upstream. `since` is the gauge's value, as a time. |
 | `retries` | One entry per check on the retry schedule, the next one due first. `check`, `addon` and `extension` name the spec check and the add-on and extension it covers. `check` is `connect` for a url the router could not connect to, or one a run left out during a rate-limit hold-off: its next retry dials that url alone. `wholePass` is `true` instead for another failure no single check owns: its next retry runs every check of the upstream. `attempts` is how many runs in a row found it failing or were kept from answering by a rate limit, `pendingSince` when it started failing, and `nextRetryAt` when the next retry is due. |
 
