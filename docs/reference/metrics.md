@@ -430,7 +430,7 @@ the router logs a warning that names it.
 
 | `check` | Meaning |
 | --- | --- |
-| `connect` | The router could not connect to the node url. |
+| `connect` | The router could not connect to the node url. At startup the url is refused. At a re-check a gRPC url keeps the state it had, while a ws(s) url is refused at the second failed connection in a row. |
 | `config` | The configured urls cannot work as given: there is no http(s) url, or none that serves the chain's root path. |
 | `latest-block` | A check needs the url's latest block, and reading it failed. |
 | `unsupported-addon` | The node url names an add-on the chain's spec does not define. The router ignores that name, and the url serves the rest. The series carries the name as `service`. Only a url that serves its add-ons alone (`standalone-addons`) and names no add-on the spec defines is refused whole, as `unknown`, because it has nothing left to serve. |
@@ -515,6 +515,16 @@ the node: a `5xx`, a timeout, a transport failure such as a refused connection o
 does not resolve, a body that is not the protocol's shape, an error reply other than "method
 not found", or a failed read of the latest block. A `401`, `402` or `403` is not one of them:
 the node refused the router, and the url is left out.
+
+A REST `404` decides nothing too, unless it answers a check that asks for a block: how much
+history the node keeps, `archive`, or a block asked for by its number. There it says the node
+does not hold that block, and the check fails. A gRPC url's refused connection, or a host that
+does not resolve, fails the connection before any check runs. At startup that url is refused
+(`check="connect"`); at a re-check it keeps the state it had, and the upstream moves no closer
+to being taken out. Either way the failed connection is counted on
+`smartrouter_provider_verification_check_failures_total` under `connect`. A ws(s) url is
+different: no request is sent to one, so its failed connection at a re-check counts toward
+taking it out, and the second in a row refuses it.
 
 A check that decided nothing takes away nothing that serves. It is not counted on
 `smartrouter_provider_verification_check_failures_total`, and it is retried on the check's
