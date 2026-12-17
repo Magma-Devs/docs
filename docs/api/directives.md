@@ -280,11 +280,25 @@ ledger-state headers (`x-aptos-chain-id`, `x-aptos-ledger-version`,
 `x-aptos-block-height`, `x-aptos-oldest-block-height`, `x-aptos-cursor`). A vendor's edge and
 product headers (`server`, `cf-ray`, its CORS policy, cookies, quota counters) are dropped,
 and so is any header an upstream sends under a router-owned name. When the router returns a
-node's `429`, it carries the node's status and body but not its `Retry-After`: the router
-reads that header to decide how long to
-[hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and does not
-forward it. The `Date` header is the router's own. A cached reply is filtered the same way
-when it is served, from either cache tier.
+node's failed answer over HTTP, such as its `429` or a `503`, it carries the node's
+`Retry-After` as the node sent it. The router also reads that header to decide how long to
+[hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and a reply
+the router writes itself never carries one. The `Date` header is the router's own. A cached
+reply is filtered the same way when it is served, from either cache tier.
+
+A failed answer a node sends in a content coding (`gzip`, `deflate`, `br`, `zstd`, or several
+of them) is decoded before the router reads it, up to 1 MiB across all its codings. It goes
+back in the node's coding, with the node's `Content-Encoding`, while the router has left its
+body as the node sent it. When the router changed the body, for one to take a credential out
+of it, the body goes back decoded, without a `Content-Encoding`. A coding name the router does
+not know, on a body that is JSON as it came, is read as no coding, and the reply goes back
+without a `Content-Encoding`.
+
+The router cannot check a failed answer it cannot decode, so it never forwards one: a coding
+it does not decode, a body that does not decode as its `Content-Encoding` says, or one that
+decodes to more than 1 MiB. A `429` goes back as the node's `429`, with its `Retry-After` and
+no body. Any other status counts as no answer: the router tries another node, and answers
+`502` with its own `NO_PROVIDER_ANSWER` error when none answers.
 
 ## Operator restrictions
 

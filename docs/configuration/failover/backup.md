@@ -181,8 +181,9 @@ These are JSON-RPC replies. Tendermint RPC and GraphQL return the same statuses 
 |---|---|---|
 | every node answered with a node error inside HTTP 200 | `200` | the node's error, unchanged. `router-identified-node-error: true`. An `already known` answer to an EVM transaction send is the exception: see the next row |
 | a JSON-RPC EVM transaction send that a node answered `already known` inside HTTP 200, whatever the other nodes answered | `200` | that node's answer as is, with `Router-Write-Outcome: accepted` and `Router-Tx-Hash`, and no `router-identified-node-error`. It wins over a `nonce too low` that came back first, a `5xx`, a `429`, and a node that never answered |
-| every node answered with an HTTP error status, such as `500` or `503` | the node's status | the node's body as is, whether JSON, HTML or empty |
-| every node was rate-limited (`429`) | `429` | the node's body as is. The node's `Retry-After` is not forwarded |
+| every node answered with an HTTP error status, such as `500` or `503` | the node's status | the node's body as is, whether JSON, HTML or empty, with the node's `Retry-After` when it sent one. A body the router cannot decode is not forwarded: see the next rows and [Upstream response headers](../../api/directives.md#upstream-response-headers) |
+| every node was rate-limited (`429`) | `429` | the node's body as is, with the node's `Retry-After` as it came. A `429` whose body the router cannot decode goes back with its `Retry-After` and no body |
+| every node answered with an error status other than `429` in a body the router cannot decode | `502` | the router's `NO_PROVIDER_ANSWER` error. A body the router cannot decode cannot be checked, so it is never forwarded |
 | some nodes were rate-limited and the others answered with an error status | the error status, or `429` when the others answered `401`, `402` or `403` | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503`. A rate limit beats a refusal of the router's key: one `429` next to a `403` is the `429` |
 | every node refused or dropped the connection | `502` | `no answer from upstream: <cause>` |
 | no node answered before the budget ended | `504` | `no answer from upstream within <budget>` |

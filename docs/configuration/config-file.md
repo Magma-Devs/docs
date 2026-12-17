@@ -277,6 +277,9 @@ upstream may not compress at all.
   the router at startup.
 - Only `http(s)://` URLs use it. `ws(s)://` and `grpc(s)://` URLs ignore it.
 - An upstream that answers uncompressed anyway is read as it is.
+- A failed answer an upstream sends in another coding anyway (`deflate`, `br`, `zstd`, or
+  several) is decoded before the router reads it. See
+  [Upstream response headers](../api/directives.md#upstream-response-headers).
 
 ### `grpc-config` - gRPC descriptors
 
