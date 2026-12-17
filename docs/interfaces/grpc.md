@@ -144,14 +144,22 @@ are read by Sui's own rules. `FAILED_PRECONDITION` is `CHAIN_DOUBLE_SPEND` (3015
 does not count against the node. `RESOURCE_EXHAUSTED` is `NODE_RATE_LIMITED` (2005), even
 without a retry delay. What reaches you for either is in [Writes](#writes).
 
-On a Cosmos SDK chain, an `UNKNOWN` reply to `cosmos.tx.v1beta1.Service/BroadcastTx` whose
-message starts with the Cosmos SDK's own `codespace <codespace> code <code>: ` is the node
-refusing the transaction. It gets the code a `BroadcastTx` refusal with that codespace and
-code gets: for example `codespace sdk code 2: tx parse error`, which celestia-app answers
-for bytes that do not decode as a transaction, is `CHAIN_TX_REJECTED` (3014). None is
-retried or counts against the node. Any other `UNKNOWN` follows the table below. What
-reaches you is in [Writes](#writes). Up to v1.8.1, such an `UNKNOWN` was `UNKNOWN_ERROR`
-(0), retried, and it lowered the node's availability score.
+On a Cosmos SDK chain, two kinds of `UNKNOWN` reply to
+`cosmos.tx.v1beta1.Service/BroadcastTx` are the node refusing the transaction. Each gets
+the code a `BroadcastTx` refusal with the same code gets in
+[Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals):
+
+- `codespace sdk code 2: tx parse error`, which celestia-app answers for bytes that do not
+  decode as a transaction, is `CHAIN_TX_REJECTED` (3014).
+- A message that starts with `codespace sdk code <code>: `, with a code that table names,
+  gets that code. For example `codespace sdk code 5: insufficient funds` is
+  `CHAIN_INSUFFICIENT_FUNDS`.
+
+Neither is retried or counts against the node. Any other `UNKNOWN` follows the table
+below, for example `codespace sdk code 26: invalid height: … is not ready; please wait for
+first block`, which a node answers before it has a block. What reaches you is in
+[Writes](#writes). Up to v1.8.1, either kind was `UNKNOWN_ERROR` (0), retried, and it
+lowered the node's availability score.
 
 The general rules follow, and the first match decides. *Counts against the node* means
 the reply is evidence that the node is broken: the node is marked unhealthy and its
