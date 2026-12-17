@@ -98,7 +98,7 @@ Starting points. Tune the thresholds to your traffic.
 | Latency regression | p99 recipe `> 2000 for 10m` | Tail latency degraded. |
 | Upstream out of rotation | `max_over_time(smartrouter_csm_provider_blocked[5m]) == 1` | The router blocked a configured upstream, or none of its urls can take a request right now. Use the window rather than `for`: when every upstream of a chain is out, the router releases them all so it has something to serve from, and the instant value can read `0` in the middle of an outage. |
 | Upstream failing a spec check | `time() - min by (spec, apiInterface, provider, tier) (smartrouter_provider_verification_failed{scope="provider"}) > 1800` | A configured upstream has been out of rotation for 30 minutes because it fails a spec check, or because every one of its node urls is held for checks that decided nothing about its node (the gauge's `check` label says which check). You have fewer upstreams in rotation than you configured. The series holds the time the failure started, so no `for` is needed. See [Spec verification failures](#spec-verification-failures). |
-| Chain dark | `smartrouter_endpoint_serving_tier == 0` | No upstream of the chain has a url in rotation: every one failed its spec checks, or is served only by urls held for [checks that decided nothing](#checks-that-decide-nothing). A held url still takes a request no url in rotation can, so requests may still be answered. See [Serving tier](#serving-tier). |
+| Chain dark | `smartrouter_endpoint_serving_tier == 0` | No upstream of the chain has a url in rotation: every one failed its spec checks, or is served only by urls held for [checks that decided nothing](#checks-that-decide-nothing). A held url still takes a request no url in rotation can, so requests may still be answered. An upstream whose node starts answering `5xx`, or timing out, after it entered rotation stays counted, so this does not fire for it. See [Serving tier](#serving-tier). |
 | Backups only | `smartrouter_endpoint_serving_tier == 1` | Every primary failed its spec checks or is served only by held urls, and backups carry the chain. Restore a primary before a backup fails too. |
 | Cache cold | hit-ratio recipe `< 0.2 for 30m` | The cache is misconfigured or bypassed. This is a cost and latency risk. |
 | RESP cache backend unreachable | `smartrouter_resp_cache_connected == 0 for 5m` | Redis/Valkey is down or rejecting auth. Relays still succeed through the upstreams, so nothing else alerts, but you pay for every read. |
@@ -383,10 +383,14 @@ and its urls still take a request no url in rotation can, but nothing proves it 
 [Checks that decide nothing](#checks-that-decide-nothing)). So a chain whose only upstream
 answers its checks with `500` reads `0` while requests still reach that upstream, and a held
 primary beside a backup that passes reads `1`. The tier comes back once a held url's checks
-pass. An upstream that was serving is taken out
-at the second failing run in a row, usually the retry about 30 seconds after the full pass that
-first found it failing (see [Spec verification failures](#spec-verification-failures)). It does not follow
-rotation: it stays `2` while blocked primaries leave every request to the backups. Watch
+pass. An upstream that was serving is taken out only when its node fails a check outright
+(another chain's id, a method-unknown reply), at the second such run in a row, usually the retry
+about 30 seconds after the full pass that first found it failing (see
+[Spec verification failures](#spec-verification-failures)). One whose node starts answering
+`5xx`, or timing out, after it entered rotation stays counted: those checks decided nothing. The
+relays take its url out of selection, which shows on `rpc_endpoint_url_out_of_rotation`, not
+here. The tier does not follow
+rotation either: it stays `2` while blocked primaries leave every request to the backups. Watch
 [`smartrouter_csm_blocked_providers`](#upstream-rotation) for that.
 
 #### Spec verification failures
