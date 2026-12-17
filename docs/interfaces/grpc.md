@@ -254,11 +254,13 @@ reply for whether the transaction may have run:
 - A `BroadcastTx` refusal with code `5` in codespace `sdk` (insufficient funds) shows it
   did not run. Any other refusal code may not be final.
 - On a Cosmos SDK chain, a `BroadcastTx` `UNKNOWN` saying
-  `codespace sdk code 2: tx parse error` shows it did not run: no node could decode the
-  bytes as a transaction. When every node answers that, you get one node's `UNKNOWN` as
-  it sent it, with `router-write-outcome: rejected`. Up to v1.8.1 you got the router's
-  `UNKNOWN`, with `router-write-outcome: unknown`. An `UNKNOWN` with any other code may
-  not be final.
+  `codespace sdk code 2: tx parse error` shows it did not run on the node that answered:
+  that node could not decode the bytes as a transaction. Nodes running the chain's
+  software decode alike, but a node on another version, during an upgrade for example,
+  may decode them, and its reply then counts as above. When every node answers that, you
+  get one node's `UNKNOWN` as it sent it, with `router-write-outcome: rejected`. Up to
+  v1.8.1 you got the router's `UNKNOWN`, with `router-write-outcome: unknown`. An
+  `UNKNOWN` with any other code may not be final.
 - On `BroadcastTx` and `SendBlockItem`, a node's `PERMISSION_DENIED`, `UNAUTHENTICATED`,
   or `RESOURCE_EXHAUSTED` for a request larger than the node accepts, shows it did not
   run. On Sui, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `UNIMPLEMENTED`, an
