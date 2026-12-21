@@ -285,14 +285,34 @@ exist only where retryability differs from the generic pattern.
 | 3208 | `CHAIN_RESPONSE_TOO_LARGE` | Answer larger than the node serves in one reply, on every node alike (CometBFT genesis: use `genesis_chunked`) | No | Cosmos |
 
 Chain-specific Tier-2 ranges also exist for **Solana** (3300-3319), **Starknet**
-(3320-3339), **Bitcoin/UTXO** (3340-3359), and **NEAR** (3360-3379). See the
+(3320-3339), **Bitcoin/UTXO** (3340-3359), **NEAR** (3360-3379), and **Tron**
+(3380-3399). The Bitcoin/UTXO codes are listed below. See the
 [registry source](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go)
 for the full list. Most are non-retryable. The retryable exceptions are the Solana
-`CHAIN_SOLANA_LEDGER_JUMP`, `CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, and
-`CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`; the Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`,
-`CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and `CHAIN_STARKNET_UNEXPECTED_ERROR`; and the NEAR
+`CHAIN_SOLANA_MISSING_LONG_TERM`, `CHAIN_SOLANA_LEDGER_JUMP`,
+`CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, and `CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`; the
+Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`, `CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and
+`CHAIN_STARKNET_UNEXPECTED_ERROR`; the Bitcoin `CHAIN_BITCOIN_INVALID_PARAMETER`,
+`CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY`, and `CHAIN_BITCOIN_TYPE_ERROR`; the NEAR
 block/chunk garbage-collection codes (`CHAIN_NEAR_UNKNOWN_BLOCK`, `CHAIN_NEAR_UNKNOWN_CHUNK`,
-`CHAIN_NEAR_NOT_SYNCED_YET`).
+`CHAIN_NEAR_NOT_SYNCED_YET`); and the Tron `CHAIN_TRON_BLOCK_HASH_NOT_HELD`.
+
+### Bitcoin/UTXO errors (3340-3359) {#bitcoin-utxo-errors-33403359}
+
+Bitcoin Core's own JSON-RPC error codes, on every chain of the `Bitcoin` family. bitcoind
+answers a JSON-RPC 1.0 request's error with HTTP 500. The router reads the code in the body,
+so each row gives the same verdict inside a 500 as inside a 200.
+
+| Code | Name | Description | Retryable | Chains |
+| --- | --- | --- | --- | --- |
+| 3341 | `CHAIN_BITCOIN_VERIFY_ERROR` | Transaction or block verification failed (Bitcoin -25) | No | Bitcoin/UTXO |
+| 3342 | `CHAIN_BITCOIN_VERIFY_REJECTED` | Transaction rejected by network rules (Bitcoin -26) | No | Bitcoin/UTXO |
+| 3343 | `CHAIN_BITCOIN_ALREADY_IN_CHAIN` | Transaction already confirmed (Bitcoin -27) | No | Bitcoin/UTXO |
+| 3344 | `CHAIN_BITCOIN_WALLET_INSUFFICIENT_FUNDS` | Wallet coin selection failed (Bitcoin -6). Not `CHAIN_INSUFFICIENT_FUNDS` (3003), a refused transaction | No | Bitcoin/UTXO |
+| 3345 | `CHAIN_BITCOIN_INVALID_PARAMETER` | Invalid parameter, or a parameter this node cannot serve (Bitcoin -8), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
+| 3346 | `CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY` | A key, address or object this node rejects or does not hold (Bitcoin -5), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
+| 3347 | `CHAIN_BITCOIN_DESERIALIZATION_ERROR` | Raw data in the request could not be decoded (Bitcoin -22): a transaction (`TX decode failed`), a PSBT, a block or a header. Every node decodes the same bytes alike, so the reply is the request's answer: the router does not retry it on another provider, and the endpoint is not blamed | No | Bitcoin/UTXO |
+| 3348 | `CHAIN_BITCOIN_TYPE_ERROR` | A parameter of a JSON type the method does not take (Bitcoin -3). bitcoind versions disagree on some types, so another provider is asked, and the endpoint is not blamed. For example, `sendrawtransaction`'s second parameter was the boolean `allowhighfees` up to v0.18 and is the amount `maxfeerate` since v0.19 | Yes | Bitcoin/UTXO |
 
 ---
 
