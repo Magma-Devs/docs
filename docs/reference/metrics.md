@@ -319,11 +319,17 @@ Labels:
   it: hash `https://node.example/key/v2` for `https://node.example/key`, and
   `https://node.example/key/v2?network=main` for `https://node.example/key?network=main`. A url
   whose own path already ends in that path is dialed as written, a query or one trailing slash
-  after the path included: hash it as it is. See
+  after the path included: hash it as it is. A url whose own path ends in another of the spec's
+  paths is dialed with that path swapped for the series' path, the url's query kept and one
+  trailing slash after the path dropped (the longest path, if the url ends in more than one):
+  for the `/v3` series of `https://toncenter.com/api/v2?api_key=KEY`, hash
+  `https://toncenter.com/api/v3?api_key=KEY`. See
   [`internal-path`](../configuration/config-file.md#internal-path-the-url-for-each-path-of-the-spec).
   Up to v1.8.0, the router appends the path to the url's text, unless that text already ends in
-  the path: hash `https://node.example/key?network=main/v2`. So a url with a query or a
-  trailing slash gets a new fingerprint after the upgrade.
+  the path: hash `https://node.example/key?network=main/v2`, and
+  `https://toncenter.com/api/v2?api_key=KEY/v3` for that `/v3` series. So a url with a query or
+  a trailing slash gets a new fingerprint after the upgrade, and so do the other paths of a url
+  whose own path ends in a spec path.
 - `internal_path` is the spec path the url serves (`/v2`), empty for the root. A url with no
   `internal-path` whose own path ends in a spec path serves that path as it stands, and the root
   too on a chain whose spec has root APIs. Its series are kept per url, so it has one set, and
