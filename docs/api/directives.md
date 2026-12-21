@@ -268,6 +268,10 @@ When cross-validation runs, the router also returns `router-cross-validation-sta
 
 A failed quorum also returns `router-cross-validation-plurality-size` and `router-cross-validation-plurality-providers`. They show how many providers returned the most common response, and which ones (sorted, comma-separated). The providers list is empty on a tie. The size is `0` when no non-empty response arrived. These headers name who came closest, not who was right, so `router-cross-validation-disagreeing-providers` still lists every provider that answered. A structural `insufficient-capacity` / `insufficient-groups` failure queries no provider and returns neither header.
 
+On HTTP, a header value with a control character in it, a byte below `0x20` or the byte
+`0x7F`, goes with each such byte, and each `%` in the value, percent-encoded, for example
+`%00` and `%25`. Any other value goes as it is.
+
 ### Upstream response headers
 
 The headers above are the router's own. An upstream node's response headers are not passed

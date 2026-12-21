@@ -37,8 +37,14 @@ A URI-style `GET` such as `/block?height=5` goes to the node as that `GET`, with
 path and query and no body.
 
 - Your path goes under the node URL's own path, and your query after the node URL's own
-  query. A query parameter that the node URL already sets is left out of yours. The rest
-  of your query goes as you sent it.
+  query. A query parameter that the node URL or its `auth-query` sets is left out of
+  yours, and so is one whose name starts with such a name followed by `[` or `.` (see
+  [API key in a query parameter](../configuration/authentication.md#api-key-in-a-query-parameter)).
+  The rest of your query goes as you sent it.
+- A path with a backslash, or with a segment that is `.` or `..` only once its `;`
+  parameters are dropped or once it is decoded one more time (such as `%252e`), cannot be
+  read. The router answers it with `400` and `The request path cannot be read.` without
+  calling a node.
 - The router reads the path as the method, to route and cache the request.
 - The router does not check the values. The node judges them.
 - The node's reply reaches you as the node sent it. CometBFT answers a URI request with
