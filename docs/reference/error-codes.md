@@ -301,7 +301,7 @@ block/chunk garbage-collection codes (`CHAIN_NEAR_UNKNOWN_BLOCK`, `CHAIN_NEAR_UN
 
 Bitcoin Core's own JSON-RPC error codes, on every chain of the `Bitcoin` family. bitcoind
 answers a JSON-RPC 1.0 request's error with HTTP 500. The router reads the code in the body,
-so each row gives the same verdict inside a 500 as inside a 200.
+so each row gives the same verdict inside a 500 as inside a 200, and from v1.8.1 the same retry.
 
 | Code | Name | Description | Retryable | Chains |
 | --- | --- | --- | --- | --- |
@@ -311,7 +311,7 @@ so each row gives the same verdict inside a 500 as inside a 200.
 | 3344 | `CHAIN_BITCOIN_WALLET_INSUFFICIENT_FUNDS` | Wallet coin selection failed (Bitcoin -6). Not `CHAIN_INSUFFICIENT_FUNDS` (3003), a refused transaction | No | Bitcoin/UTXO |
 | 3345 | `CHAIN_BITCOIN_INVALID_PARAMETER` | Invalid parameter, or a parameter this node cannot serve (Bitcoin -8), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
 | 3346 | `CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY` | A key, address or object this node rejects or does not hold (Bitcoin -5), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
-| 3347 | `CHAIN_BITCOIN_DESERIALIZATION_ERROR` | Raw data in the request could not be decoded (Bitcoin -22): a transaction (`TX decode failed`), a PSBT, a block or a header. Every node decodes the same bytes alike, so the reply is the request's answer: the router does not retry it on another provider, and the endpoint is not blamed | No | Bitcoin/UTXO |
+| 3347 | `CHAIN_BITCOIN_DESERIALIZATION_ERROR` | Raw data in the request could not be decoded (Bitcoin -22): a transaction (`TX decode failed`), a PSBT, a block or a header. Every node decodes the same bytes alike, so the reply is the request's answer: the router does not retry it on another provider (inside bitcoind's 500, from v1.8.1), and the endpoint is not blamed | No | Bitcoin/UTXO |
 | 3348 | `CHAIN_BITCOIN_TYPE_ERROR` | A parameter of a JSON type the method does not take (Bitcoin -3). bitcoind versions disagree on some types, so another provider is asked, and the endpoint is not blamed. For example, `sendrawtransaction`'s second parameter was the boolean `allowhighfees` up to v0.18 and is the amount `maxfeerate` since v0.19 | Yes | Bitcoin/UTXO |
 
 ---
