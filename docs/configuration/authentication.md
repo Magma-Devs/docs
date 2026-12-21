@@ -49,6 +49,13 @@ node-urls:
 
 The router appends the query string to every request to that URL.
 
+A parameter of the request's own query is left out when the `auth-query` or the URL's own
+query sets its name, or when its name starts with such a name followed by `[` or `.`, as
+`apikey[]`, `apikey[0]` and `apikey.v` do for `apikey`. Names are compared decoded and
+lowercased, with `+` read as a space and a `%` that starts no escape kept as it is. Any
+other parameter goes as the caller sent it, a dotted name such as Cosmos's
+`pagination.limit` included.
+
 ### API key in the URL path
 
 Some nodes put the key directly in the path (`https://eth-mainnet.example.com/v2/<KEY>`).
