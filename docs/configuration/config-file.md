@@ -95,7 +95,7 @@ Each entry is one named backend that serves one chain + interface, with one or m
 | `api-interface` | yes | Interface this backend serves. Must match the listener. |
 | `node-urls` | yes | One or more URL entries (below). |
 | `stake` | no | Optional weight for selection scoring. Omit it (or set `0`) to apply the default static-node boost. |
-| `group-label` | no | Optional provider-group id (e.g. `quicknode`, `alchemy`, `infura`, or a tier such as `tier-1`) for [cross-validation](failover/cross-validation.md) group-diversity policies. Has no effect unless a policy requires group spread. |
+| `group-label` | no | Optional provider-group id (e.g. `quicknode`, `alchemy`, `infura`, or a tier such as `tier-1`) for [cross-validation](failover/cross-validation.md). It has no effect on its own. A policy uses it to require [group spread](failover/cross-validation.md#group-diversity), and a client uses it to [ask only some groups](failover/cross-validation.md#ask-only-some-groups). |
 
 ```yaml
 direct-rpc:
