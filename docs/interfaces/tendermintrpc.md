@@ -37,8 +37,19 @@ A URI-style `GET` such as `/block?height=5` goes to the node as that `GET`, with
 path and query and no body.
 
 - Your path goes under the node URL's own path, and your query after the node URL's own
-  query. A query parameter that the node URL already sets is left out of yours. The rest
-  of your query goes as you sent it.
+  query. A query parameter that the node URL or its `auth-query` sets is left out of
+  yours, and so is one whose name starts with such a name followed by `[` or `.` (see
+  [API key in a query parameter](../configuration/authentication.md#api-key-in-a-query-parameter)).
+  The rest of your query goes as you sent it.
+- The path starts at the first character after the leading slashes, however many you
+  send: `//x/block` is the path `x/block`. A plain `.` or `..` segment is resolved, so
+  `x/../block` and `//../block` are `block`, and the node gets the resolved path under the
+  node URL's own path.
+- A path with a backslash, or with a segment that is `.` or `..` only once it is cut at
+  its first `;` or NUL, or only once it is decoded one more time (such as `%252e`, or
+  `%252e%252e;%25`, where a `%` that starts no escape stays as it is), cannot be read.
+  The router answers it with `400` and `The request path cannot be read.` without calling
+  a node.
 - The router reads the path as the method, to route and cache the request.
 - The router does not check the values. The node judges them.
 - The node's reply reaches you as the node sent it. CometBFT answers a URI request with
@@ -67,7 +78,12 @@ The shape of a router error depends on the request:
 - **`GET`:** `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}`
 
 `Error_GUID` is the request id. When the reply carries a `Router-Guid` header, it holds
-the same value. A URL or IP address in `<reason>` reads `[address]`.
+the same value. A URL or IP address in `<reason>` reads `[address]`. When
+[`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the
+router cannot use for the request, the reply is the router's own JSON-RPC error instead, on
+a `GET` too: status `500` and
+`{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32091,"message":"The selected provider cannot be asked.","data":{"guid":"<guid>","router_error":"PROVIDER_UNAVAILABLE"}}}`,
+with `id` `-1` for a `GET`.
 
 ## How the router reads a Tendermint RPC reply
 
@@ -123,6 +139,12 @@ then the general JSON-RPC rules.
   the table under [How the router reads a JSON-RPC reply](jsonrpc.md#how-the-router-reads-a-json-rpc-reply),
   with what each one means for retries and for the node.
 
+On a read, a reply whose `error` object counts against the node is counted only once another
+node answers the same request, as on [JSON-RPC](jsonrpc.md#how-the-router-reads-a-json-rpc-reply).
+A read whose every error is such a reply can make one more attempt past the retry limit, its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). Up to v1.8.0
+such a reply was counted at once, and the read stopped at the limit.
+
 **When every node fails**, you get one node's own reply, picked by kind rather than by
 arrival: an error about your request first, then a node that cannot serve it, then a
 node fault, then a rate limit, then a node that refuses the router (`401`, `402`, `403`).
@@ -176,9 +198,14 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
 `unsubscribe_all`. A subscription is identified by its `query`.
 
 - **Shared.** Clients that subscribe with the same query share one subscription on the
-  node. The first client gets the node's reply to `subscribe`, with its own `id`. A
-  client that joins later gets `{"jsonrpc":"2.0","id":<your id>,"result":<the node's
-  first result>}`. Events arrive as the node sent them, with your subscribe `id`.
+  node. When the router would place a new one on another node first, for example because
+  this node left rotation, it opens one there, and later clients share that one once it is
+  up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. The first client gets the node's reply to
+  `subscribe`, with its own `id`. A client that joins later gets
+  `{"jsonrpc":"2.0","id":<your id>,"result":<the node's first result>}`. Events arrive as
+  the node sent them, with your subscribe `id`.
 - **`unsubscribe`** takes the same `query` you subscribed with. A query that is not
   yours gets `-32603` `Internal error`, data `subscription not found`. If you are the
   last client on it, the router tells the node and returns the node's reply. Otherwise
