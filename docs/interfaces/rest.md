@@ -66,15 +66,15 @@ write's code differs from a read's, the row says so.
 
 These are the rules of routers built after v1.8.0. Up to v1.8.0, a REST 409 is
 `CHAIN_TX_ALREADY_KNOWN` and not retried, a 407, 426 or 451 is `NODE_ACCESS_DENIED`, a body
-phrase can decide a 401, 402 or 403, a 404 on a path the spec does not list is retried
+phrase can decide a 401, 402 or 403, a body that says `endpoint not found`, `route not found` or
+`path not found` is `NODE_ENDPOINT_NOT_FOUND` (2009) and one that says `method not allowed` is
+`NODE_METHOD_NOT_ALLOWED`, whatever the status, a 404 on a path the spec does not list is retried
 while a 401, 402, 403, 407, 426 or 451 there ends the request, any other 4xx is
 `UNKNOWN_ERROR`, every node error carries `router-identified-node-error`, and a request
 follows any redirect, a write's included.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
-| Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
-| Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
 | Body says the block is beyond the node's head: `Specified block number is larger than the current largest block` (Substrate sidecar) or `requested block height is bigger then the chain length` (Cosmos) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (read on EVM-family chains and on chains with no family). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `is not available, lowest height` (Cosmos, pruned height) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
