@@ -290,8 +290,9 @@ Chain-specific Tier-2 ranges also exist for **Solana** (3300-3319), **Starknet**
 [registry source](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go)
 for the full list. Most are non-retryable. The retryable exceptions are the Solana
 `CHAIN_SOLANA_MISSING_LONG_TERM`, `CHAIN_SOLANA_LEDGER_JUMP`,
-`CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, and `CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`; the
-Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`, `CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and
+`CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, `CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`, and, from
+v1.8.7, `CHAIN_SOLANA_EXCLUDED_FROM_INDEX`; the Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`,
+`CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and
 `CHAIN_STARKNET_UNEXPECTED_ERROR`; the Bitcoin `CHAIN_BITCOIN_INVALID_PARAMETER`,
 `CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY`, and `CHAIN_BITCOIN_TYPE_ERROR`; the NEAR
 block/chunk garbage-collection codes (`CHAIN_NEAR_UNKNOWN_BLOCK`, `CHAIN_NEAR_UNKNOWN_CHUNK`,
