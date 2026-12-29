@@ -69,8 +69,10 @@ The shape of a router error depends on the request:
 `Error_GUID` is the request id. When the reply carries a `Router-Guid` header, it holds
 the same value. A URL or IP address in `<reason>` reads `[address]`. When
 [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the
-router cannot use for the request, the status is `500` and `<reason>` is the router's
-sentence alone, such as `Selected provider not available`, the same one gRPC answers with.
+router cannot use for the request, the reply is the router's own JSON-RPC error instead, on
+a `GET` too: status `500` and
+`{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32091,"message":"The selected provider cannot be asked.","data":{"guid":"<guid>","router_error":"PROVIDER_UNAVAILABLE"}}}`,
+with `id` `-1` for a `GET`.
 
 ## How the router reads a Tendermint RPC reply
 
