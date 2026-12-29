@@ -66,6 +66,7 @@ The router answers these without calling a node.
 | The body is not valid JSON | `500` | The plain text `Internal Error` |
 | An empty batch, or a batch that mixes two add-ons | `500` | The plain text `Internal Error` |
 | A batch larger than `--max-batch-request-size` (default: no limit) | `429` | Code `429`, `Batch request size exceeded`, `id: 1` |
+| A batch that holds a write and a request that needs an add-on, unless every write in it needs that add-on too | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request, and `Router-Write-Outcome: not_sent`. See [Writes](#writes). |
 | A `GET` of `/`, with or without a query, or a `POST` with an empty body | `200` | `-32601` `Method not found`, `id: 1` |
 | A method the spec disables, or one that only a disabled API collection lists, its own or an imported one | `500` | Error code `555`, see below |
 
@@ -177,6 +178,11 @@ interface (see [Writes on every interface](index.md#writes-on-every-interface)).
 - When no copy of the write left the router, you get a `200` with `-32093`
   `NO_PROVIDER_ANSWER` (or `-32092` `NO_PROVIDERS`, `-32091` `PROVIDER_UNAVAILABLE`) and
   `Router-Write-Outcome: not_sent`.
+- A batch that holds a write and a request that needs an add-on is refused unless every
+  write in it needs that add-on too, and nothing is sent. You get a `200` with
+  `Router-Write-Outcome: not_sent` and `-32090` (`REQUEST_REFUSED`) for each request in it
+  that has an `id`. Send each write in its own request. Routers up to v1.8.0 send such a
+  batch when a write in it needs that add-on.
 - When every node refused the router itself (`401`, `402`, `403`), you get a node's reply
   as it came, with `Router-Write-Outcome: rejected`.
 - Tendermint RPC has no transaction hash formula in the router, so these replies carry no
@@ -242,7 +248,7 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
 | No node answered a read, on `POST` | `502`, or `504` for a timeout | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"no answer from upstream: <kind of failure>","data":{"guid":"<guid>","router_error_code":<code>,"router_error_name":"<name>"}}}`. The kind of failure is a short phrase such as `connection refused`, `connection reset` or `DNS lookup failed`, and names no address. On a timeout the message is `no answer from upstream within <timeout>`. |
 | No node answered a read, on `GET` | `502`, or `504` for a timeout | `{"error":"no answer from upstream: <kind of failure>"}` |
 | A write that no node accepted and that may have run | `200` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32096,"message":"Status unknown - this transaction may have been broadcast. Look up this transaction by the hash of your signed bytes before signing anything new.","data":{"guid":"<guid>","router_error":"OUTCOME_UNKNOWN","write_outcome":"unknown"}}}`, with `Router-Write-Outcome: unknown`. On a `GET` the `id` is `-1`. |
-| A write of which no copy left the router | `200` | The same shape with `-32093` `NO_PROVIDER_ANSWER` (or `-32092`, `-32091`), `write_outcome` `not_sent`, and `Router-Write-Outcome: not_sent` |
+| A write of which no copy left the router | `200` | The same shape with `-32093` `NO_PROVIDER_ANSWER` (or `-32092`, `-32091`, or `-32090` `REQUEST_REFUSED` in a batch refused for an add-on), `write_outcome` `not_sent`, and `Router-Write-Outcome: not_sent` |
 | Over the WebSocket: a `subscribe` or `unsubscribe` that failed | - | `{"Error_Received":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<sentence>\"}"}`. This one is not shaped like JSON-RPC. The sentence is `could not start subscription` or `upstream unsubscribe failed`. When the router refused the request itself, for example over a limit, the reason is in the sentence too. |
 | Over the WebSocket: any other failed request | - | The reply the same request gets over `POST`, without its status and headers: a node's JSON-RPC reply as it came, or the router's JSON-RPC error with your `id` and the `guid` in `error.data` |
 
