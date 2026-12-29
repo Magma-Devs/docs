@@ -109,7 +109,9 @@ every request through them fails.
   with the node's values: `x-sui-checkpoint-height`, `x-sui-timestamp-ms`,
   `x-sui-timestamp`, `x-sui-epoch`, `x-sui-chain-id`, `x-sui-chain`,
   `x-sui-lowest-available-checkpoint` and `x-sui-lowest-available-checkpoint-objects`. The
-  node's `server` header does not. A stream gets none of them (see [Streaming](#streaming)).
+  node's `server` header does not. A stream gets none of them while it runs. When the node
+  ends a stream with a refusal whose status reaches you, the ones it sends come as
+  trailers (see [Streaming](#streaming)).
 - On success the node's headers come as response headers and its trailers as trailers.
   An error reply is trailers-only, so on an error both come as trailers.
 - The router adds its own [response headers](../api/directives.md#response-headers). On
@@ -316,7 +318,7 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 | What happens on the node's side | What your stream gets |
 | --- | --- |
 | The stream ends normally | It ends with `OK` |
-| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status, message and details, with secrets removed as on a unary call, and with the node's trailers that pass the rule in [Metadata](#metadata). Routers up to v1.8.0 send none of the node's trailers. |
+| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status, message and details, with secrets removed as on a unary call, and with the node's headers and trailers that pass the rule in [Metadata](#metadata), all as trailers. Routers up to v1.8.0 send none of them. |
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
 | You fall 100 messages behind | It ends with `UNAVAILABLE`, `subscription ended: the client did not keep up with its pushes` |
@@ -436,8 +438,9 @@ matches the `Router-Guid` header.
 A node's error reaches you as the node sent it: the same status code, message and status
 details, for example a `google.rpc.BadRequest` that names the field that is wrong, with
 the node's trailers that pass the rule in [Metadata](#metadata). A stream the node ends
-with such an error brings its trailers the same way (see [Streaming](#streaming)); routers
-up to v1.8.0 do not send them on a stream. When every node answers with an
+with such an error brings its headers and trailers the same way, as trailers (see
+[Streaming](#streaming)); routers up to v1.8.0 send none of them on a stream. When every
+node answers with an
 error, you get one node's status, message and details, never a mix. A write is the
 exception: when no node accepted it and one reply means it may have run, you get the
 router's `UNKNOWN` reply, not a node's status (see [Writes](#writes)).
