@@ -65,7 +65,8 @@ while a 401, 402, 403, 407, 426 or 451 there ends the request, any other 4xx is
 `UNKNOWN_ERROR`, every node error carries `router-identified-node-error`, and a request
 follows any redirect, a write's included.
 
-A row that names the families whose chains read it is read on a chain with no family too.
+A row that quotes a node software is read on the chains of the families it names and on a
+chain with no family. Aptos's `mempool_is_full` is read on `Aptos` chains only.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
@@ -111,9 +112,9 @@ above on the chains that read them, and Aptos's `mempool_is_full`.
 
 ### Rows in a node software's words
 
-The Substrate API sidecar, the Cosmos SDK's gRPC gateway, nodeos and the MultiversX gateway
-each word their errors their own way. The rows in the table above that quote them are read
-by the chain's family, which a chain takes from its spec (see
+The Substrate API sidecar, the Cosmos SDK's gRPC gateway, nodeos, the MultiversX gateway
+and, from v1.8.7, toncenter (TON's HTTP API) each word their errors their own way. The rows
+that quote them are read by the chain's family, which a chain takes from its spec (see
 [Chain families](../reference/error-codes.md#chain-families)):
 
 | Family | Rows it reads |
@@ -122,13 +123,14 @@ by the chain's family, which a chain takes from its spec (see
 | `CosmosSDK` | The gateway's: its beyond-head sentence, a 500 with `is not available, lowest height` or `decoding bech32 failed`, and the 500s in which it hands on CometBFT's answer (a transaction search's query, a transaction index that is off, a validator set the node does not hold) |
 | `EVM` | nodeos's 400 `Unknown Block` (EOS and EOST serve nodeos on REST), and every row of the gateway's (CANTO's REST interface is the Cosmos gateway) |
 | `MultiversX` | A 500 with `transaction not found` |
-| A chain with no family | Every row of the four families above. Its node software is not known, so no row is ruled out |
+| `TON` | From v1.8.7, toncenter's 500s: a block the node does not hold (`CHAIN_BLOCK_NOT_FOUND`), a transaction it cannot locate (`CHAIN_TX_NOT_FOUND`), a message its destination refuses (`CHAIN_TX_REJECTED`) or the node already has (`CHAIN_TX_ALREADY_KNOWN`), and bytes that are no message (`USER_INVALID_PARAMS`). A write does not take them as the node's answer |
+| A chain with no family | Every row of the five families above. Its node software is not known, so no row is ruled out |
 
 - These rows read REST replies only, GraphQL's included. A JSON-RPC, Tendermint RPC or gRPC
   reply never reaches them.
-- On a chain of any family, the four above included, a body in the words of a node
+- On a chain of any family, the five above included, a body in the words of a node
   software its family does not run is read past these rows: by the family's own rows, then
-  by the rows every chain reads (the route phrases, then the status). Only a chain with no
+  by the rows every chain reads (the status). Only a chain with no
   family reads every node software's rows. On a Substrate chain, for example, a 400 with
   the gateway's beyond-head sentence or nodeos's `Unknown Block` is `USER_INVALID_REQUEST`
   and not retried, a 404 with the gateway's beyond-head sentence is `NODE_DATA_NOT_HELD`,
@@ -137,7 +139,7 @@ by the chain's family, which a chain takes from its spec (see
 - The order is: the family's own rows (such as Aptos's `mempool_is_full`), then a refused
   Cosmos or Tron broadcast, read by its code (see
   [Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals)), then
-  these rows, then the rows every chain reads: the route phrases, then the statuses. A refused
+  these rows, then the rows every chain reads: the statuses. A refused
   broadcast whose log quotes one of these phrases keeps the refusal's code. On a `CosmosSDK`
   chain the family's own rows open with the refused broadcast's code, so a refusal is read by
   its code before Cosmos's `account sequence mismatch` or `insufficient fee` row reads its

@@ -94,8 +94,8 @@ account:
    vs `-32007`, Bitcoin warmup, Starknet class errors).
    On REST, a refused Cosmos or Tron broadcast is read by its code next, then the rows
    in the words of the node software behind the family's REST interface (the Substrate
-   sidecar, the Cosmos gateway, nodeos, the MultiversX gateway). A chain with no family
-   reads all of them. See
+   sidecar, the Cosmos gateway, nodeos, the MultiversX gateway and, from v1.8.7,
+   toncenter). A chain with no family reads all of them. See
    [Rows in a node software's words](../interfaces/rest.md#rows-in-a-node-softwares-words).
 2. **Tier 1 - generic semantic** matchers are the fallback. They are split by
    transport (`jsonrpc` / `rest` / `grpc`), so an EVM chain never evaluates gRPC
