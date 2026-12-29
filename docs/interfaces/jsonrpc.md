@@ -63,12 +63,14 @@ The full shape of these replies is under [Replies the router writes](#replies-th
   not found`. The router asks one more node. If that node also says not found, you get the
   not-found reply as the node sent it, with `router-identified-node-error: true`, whether
   its status was `200` or a `5xx`. If that node has the record, you get its answer. When
-  batch retries are on (`--disable-batch-request-retry false`), a batch where every element
+  batch retries are on (`--disable-batch-request-retry=false`), a batch where every element
   is such an error is also asked of one more node. Other errors about data a node does not
   hold go to further nodes up to the retry limit, because another node may hold the data:
   Solana's `-32007`, NEAR's `UNKNOWN_BLOCK` and `UNKNOWN_CHUNK`, Starknet's `24` and `29`,
   bitcoind's other `-5` errors, and the `block not found` rows in the table below. Up to
-  v1.8.0, Solana's `-32009` from the first node was your answer.
+  v1.8.0, Solana's `-32009` from the first node was your answer, unless its status was a
+  `5xx`. That one, and with batch retries on a batch of bitcoind's not-founds, went on to
+  further nodes up to the retry limit.
 - A reply with neither `result` nor `error`, an empty body, or a body that is not a JSON
   object is a broken reply, and the router asks another node.
 - The router reads the HTTP status too. A `5xx` is never an answer, even when its body
