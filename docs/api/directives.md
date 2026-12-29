@@ -9,7 +9,7 @@ Directives are request headers that change how Smart Router handles one request.
 
 You send them as HTTP headers, or as call metadata on a gRPC listener ([Over gRPC](#over-grpc)).
 
-The `router-*` and `Router-*` header names on this page are available from v1.7.0. The strict pin and `router-select-provider-allow-retry` are from v1.7.1.
+The `router-*` and `Router-*` header names on this page are available from v1.7.0. The strict pin and `router-select-provider-allow-retry` are from v1.7.1. `router-cross-validation-groups` is from v1.8.1.
 
 ## Request headers at a glance
 
@@ -23,6 +23,7 @@ The `router-*` and `Router-*` header names on this page are available from v1.7.
 | `router-force-cache-refresh` | [Bypass the cache](#force-a-cache-refresh) and refresh the entry. |
 | `router-relay-timeout` | [Override the per-attempt timeout](#override-the-per-attempt-timeout) (Go duration). |
 | `router-cross-validation-max-participants` + `router-cross-validation-agreement-threshold` | [Request cross-validation](#request-cross-validation). |
+| `router-cross-validation-groups` | [Limit cross-validation](#limit-cross-validation-to-some-groups) to the nodes of the named groups (comma-separated `group-label` names). |
 | `router-debug-relay` | [Verbose per-attempt logging](#enable-debug-logging-for-one-request) for this request. |
 
 Each header has its own section below. The router sends metadata back in [response headers](#response-headers).
@@ -199,6 +200,20 @@ These headers send this request to `max-participants` nodes in parallel. The rou
 
 **When to use:** reads that must be correct (`eth_getLogs`, `debug_*`, `eth_call` at a fixed block), where one lying node is not acceptable. It multiplies upstream cost, so pair it with caching.
 
+### Limit cross-validation to some groups
+
+```
+router-cross-validation-max-participants: 2
+router-cross-validation-agreement-threshold: 2
+router-cross-validation-groups: external
+```
+
+`router-cross-validation-groups` limits the request to the nodes of the groups you name. The value is one [`group-label`](../configuration/config-file.md#direct-rpc-upstream-nodes), or several separated by commas. Names are case-sensitive. Nodes with no label are the group `default`.
+
+Send it together with the two headers above. On a read with no cross-validation, the header alone is refused. See [Ask only some groups](../configuration/failover/cross-validation.md#ask-only-some-groups) for what is refused, where the header is ignored, and how to check which nodes were asked.
+
+**When to use:** the answer must come from some of your nodes only. For example, ask what your third-party nodes agree on, without an answer from your own nodes.
+
 ## Combining directives
 
 You can send several directive headers on one request:
@@ -264,9 +279,13 @@ Smart Router adds metadata to every response about how the relay was served. The
 | `Router-Relay-Timeout-Applied` | The per-attempt timeout the router used, as a Go duration, after [bounding `router-relay-timeout`](#override-the-per-attempt-timeout). Only present on a request that sent that header. When the router ignored the value, it carries the router's own timeout. Absent on a request the router turned away before it began routing it, such as a body that is not valid JSON or a method the chain spec turns off, and on a cross-validated request refused with `insufficient-capacity` or `insufficient-groups`. |
 | `router-selection-stats` | Node-selection debug stats. Only present when the router runs with `--enable-selection-stats`. |
 
-When cross-validation runs, the router also returns `router-cross-validation-status`, `router-cross-validation-agreeing-providers`, `router-cross-validation-disagreeing-providers` and `router-cross-validation-pending-providers` (queried providers whose answer had not arrived when the reply was built). On failure, it also returns `router-cross-validation-failure-reason` (`no-agreement`, `insufficient-responses`, `diversity-unmet`, `group-quorum-unmet`, or a structural `insufficient-capacity` / `insufficient-groups`).
+When cross-validation runs, the router also returns `router-cross-validation-status`, `router-cross-validation-all-providers` (the nodes asked), `router-cross-validation-agreeing-providers`, `router-cross-validation-disagreeing-providers` and `router-cross-validation-pending-providers` (queried providers whose answer had not arrived when the reply was built). On failure, it also returns `router-cross-validation-failure-reason` (`no-agreement`, `insufficient-responses`, `diversity-unmet`, `group-quorum-unmet`, or a structural `insufficient-capacity` / `insufficient-groups`).
 
 A failed quorum also returns `router-cross-validation-plurality-size` and `router-cross-validation-plurality-providers`. They show how many providers returned the most common response, and which ones (sorted, comma-separated). The providers list is empty on a tie. The size is `0` when no non-empty response arrived. These headers name who came closest, not who was right, so `router-cross-validation-disagreeing-providers` still lists every provider that answered. A structural `insufficient-capacity` / `insufficient-groups` failure queries no provider and returns neither header.
+
+On HTTP, a header value with a control character in it, a byte below `0x20` or the byte
+`0x7F`, goes with each such byte, and each `%` in the value, percent-encoded, for example
+`%00` and `%25`. Any other value goes as it is.
 
 ### Upstream response headers
 
