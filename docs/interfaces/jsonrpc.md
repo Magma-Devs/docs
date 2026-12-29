@@ -164,7 +164,7 @@ node answered, or for a write (see [Writes](#writes)).
   `debug_traceTransaction`, is refused unless every write in it needs that add-on too,
   and nothing is sent. You get a `200` with `Router-Write-Outcome: not_sent` and `-32090`
   (`REQUEST_REFUSED`) for each request in it that has an `id`. Send each write in its own
-  request.
+  request. Routers up to v1.8.0 send such a batch when a write in it needs that add-on.
 
 ## Writes
 
