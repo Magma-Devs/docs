@@ -72,6 +72,13 @@ is read, while `-32000` and codes the table does not name are read by their mess
 *Counts against the node* means the reply is evidence that the node is broken: the node
 is marked unhealthy and its consecutive-failure count goes up (see
 [`--bench-after`](../reference/cli.md)).
+On a read, a reply whose `error` object counts against the node is counted only once another
+node answers the same request, and not at all when no node does. A read whose every error is
+such a reply can make one more attempt past the retry limit, its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). A `502`, `504`,
+`522` or `524`, or a `5xx` that no row names, is counted at once, whatever the body, and
+leads to no deciding attempt. Up to v1.8.0 a reply whose `error` object counts against the
+node was counted at once, and the read stopped at the limit.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
@@ -215,9 +222,13 @@ served like a `POST`.
   subscribe fails with `WebSocket subscriptions not available: no ws:// or wss://
   endpoints configured for chain <id>`.
 - **Shared.** Clients that subscribe with the same method and the same params share one
-  subscription on the node. Each client gets its own subscription id, and every
-  notification it receives carries that id. Repeating the same subscribe on the same
-  connection returns the id you already have.
+  subscription on the node. When the router would place a new one on another node first,
+  for example because this node left rotation, it opens one there, and later clients share
+  that one once it is up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. Each client gets its own subscription id,
+  and every notification it receives carries that id. Repeating the same subscribe on the
+  same connection returns the id you already have.
 - **Unsubscribe.** Send the chain's unsubscribe method with your id. You can remove only
   your own subscription. The node is told only when the last client leaves. Closing the
   WebSocket ends all your subscriptions.
@@ -251,6 +262,7 @@ served like a `POST`.
 | No node accepted a write, and one may have received it | `200` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32096,"message":"Status unknown - this transaction may have been broadcast. Look up <hash> before signing anything new.","data":{"router_error":"OUTCOME_UNKNOWN","write_outcome":"unknown","tx_hash":"<hash>","guid":"<guid>"}}}`. Without a hash, `tx_hash` is left out and the message tells you to look the transaction up by the hash of your signed bytes. |
 | No copy of a write left the router | `200` | The same shape, with code `-32093`, `-32092`, `-32091` or `-32090`, `router_error` `NO_PROVIDER_ANSWER`, `NO_PROVIDERS`, `PROVIDER_UNAVAILABLE` or `REQUEST_REFUSED`, `write_outcome` `not_sent`, and a message that ends with `this transaction was not sent.` |
 | [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node this router does not have | `400` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"Selected provider is not configured","data":{"guid":"<guid>","error":"Selected provider is not configured"}}}`. On a write it also carries `Router-Write-Outcome: not_sent`. |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the router cannot use for the request: a backup, a blocked or busy node, or one that does not serve the request | `500` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32091,"message":"The selected provider cannot be asked.","data":{"guid":"<guid>","router_error":"PROVIDER_UNAVAILABLE"}}}`. On a write the reply is the `not_sent` one above. |
 | Any other refusal or router failure | `500` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"<reason>","data":{"guid":"<guid>","error":"<reason>"}}}`. A URL or IP address in `<reason>` reads `[address]`. |
 | Over the WebSocket: a message over the rate limit | - | Code `429`, `Too Many Requests`, with your `id` |
 | Over the WebSocket: unsubscribing an id that is not yours | - | `-32603` `Internal error`, data `subscription not found`, with your `id` |

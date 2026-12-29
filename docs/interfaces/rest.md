@@ -14,7 +14,7 @@ which go back to the caller.
 
 | What comes in | What the router does |
 | --- | --- |
-| A method the chain's spec declares for REST, on any path, for example `GET /cosmos/base/tendermint/v1beta1/blocks/latest`. Cosmos and Aptos declare `GET` and `POST`. | Sends the same method, path and query string to a node. A `POST`, `PUT` or `PATCH` sends its body too. Any other method sends no body. A path the spec does not list is sent too. |
+| A method the chain's spec declares for REST, on any path, for example `GET /cosmos/base/tendermint/v1beta1/blocks/latest`. Cosmos and Aptos declare `GET` and `POST`. | Sends the same method, path and query string to a node. A `POST`, `PUT` or `PATCH` sends its body too. Any other method sends no body. A path the spec does not list is sent too. A query parameter that the node URL or its `auth-query` sets is left out (see [API key in a query parameter](../configuration/authentication.md#api-key-in-a-query-parameter)). |
 | A write: a request the chain's spec marks as a write, for example `POST /cosmos/tx/v1beta1/txs` | Sends it to several nodes at once (see [Writes on every interface](index.md#writes-on-every-interface)). The first node that accepts it answers the caller. |
 | A method the path is not served with, for example `PUT` on Cosmos | Not sent. The router answers `405`, with `Allow` naming the methods the path is served with (see [Replies the router writes](#replies-the-router-writes)). |
 | `OPTIONS`, or a `GET` on the health check path (`/router/health` by default) | Not sent. The router answers itself: `204` with no body to `OPTIONS` (the CORS preflight), and the router's health to the health check path. |
@@ -52,6 +52,14 @@ it and on a chain with no family (see
 *Counts against the node* means the reply is evidence that the node is broken: the node is
 marked unhealthy and its consecutive-failure count goes up (see
 [`--bench-after`](../reference/cli.md#retry-timeout-failover)).
+On a read, three faults are counted only once another node answers the same request, and not
+at all when no node does: a reply that counts against the node and whose body is a JSON
+object, a [redirect not followed](#redirects), and a [2xx that is not JSON](#a-2xx-that-is-not-json).
+A read whose every error is one of these can make one more attempt past the retry limit, its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). A `502`, `504`,
+`522` or `524`, or a status in the *Any other 5xx* row, is counted at once, whatever the
+body, and leads to no deciding attempt. Up to v1.8.0 a reply that counts against the node was
+counted at once, and the read stopped at the limit.
 
 The table is how the reply to a read is read. A write is never sent again, so the
 retry column does not apply to it; what a write's reply means for the transaction is in
@@ -60,7 +68,9 @@ write's code differs from a read's, the row says so.
 
 These are the rules of routers built after v1.8.0. Up to v1.8.0, a REST 409 is
 `CHAIN_TX_ALREADY_KNOWN` and not retried, a 407, 426 or 451 is `NODE_ACCESS_DENIED`, a body
-phrase can decide a 401, 402 or 403, a 404 on a path the spec does not list is retried
+phrase can decide a 401, 402 or 403, a body that says `endpoint not found`, `route not found` or
+`path not found` is `NODE_ENDPOINT_NOT_FOUND` (2009) and one that says `method not allowed` is
+`NODE_METHOD_NOT_ALLOWED`, whatever the status, a 404 on a path the spec does not list is retried
 while a 401, 402, 403, 407, 426 or 451 there ends the request, any other 4xx is
 `UNKNOWN_ERROR`, every node error carries `router-identified-node-error`, and a request
 follows any redirect, a write's included.
@@ -70,8 +80,6 @@ chain with no family. Aptos's `mempool_is_full` is read on `Aptos` chains only.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
-| Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
-| Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
 | Message starts with the node's sentence that the block is beyond its head, in any case and under any status: `Specified block number is larger than the current largest block` (the Substrate sidecar; `Substrate` chains) or `requested block height is bigger then the chain length` (the Cosmos gateway; `CosmosSDK` and `EVM` chains). The sentence may follow the gRPC status a Cosmos gateway on Cosmos SDK v0.45, or one with its gRPC server off, writes first: `rpc error: code = <code> desc = `. The same sentence later in the message, such as in a quote of the request, is not read by this row | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (EOS's nodeos; `EVM` chains). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
 | 500 with `is not available, lowest height` (the Cosmos gateway, pruned height; `CosmosSDK` and `EVM` chains) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
@@ -188,7 +196,9 @@ have run: when no node accepts the write, the caller gets the router's `500` wit
 A broadcast the spec does not list keeps any 2xx body as its answer.
 
 On a read, a redirect not followed and a 2xx that is not JSON count against the node's
-consecutive-failure count only once another node answered the same request. On a write, or
+consecutive-failure count only once another node answered the same request, and a read whose
+every error is one of them can make its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). On a write, or
 a broadcast the spec does not list, a redirect not followed counts at once.
 
 ## Statuses the router retries on another node
@@ -278,7 +288,7 @@ When the router answers a REST request itself, the body is one JSON object:
 | a method the path is not served with, `DELETE` included | `405`, with `Allow` naming the methods the path is served with | `REQUEST_REFUSED` |
 | `HEAD` of a path the chain serves with `GET` | the `GET`'s status and headers, with no body | none: the router sends the node a `GET` and returns its answer without the body. A path the chain's spec lists with a `HEAD` of its own is sent as a `HEAD` |
 | any method on a path the chain serves with no method | `400` | `REQUEST_REFUSED`, `This path is not served.` |
-| a request the router refuses for what it says: a body over the size limit, a header block over the read buffer, an API the chain's spec switches off, a path that cannot be read, a `router-select-provider` name the router has no node for, only one of the two cross-validation headers or a bad value, a `router-providers-block` that excludes every node that could serve the request | `400` | `REQUEST_REFUSED` |
+| a request the router refuses for what it says: a body over the size limit, a header block over the read buffer, an API the chain's spec switches off, a path that cannot be read (a broken `%` escape, a backslash, or a segment that is `.` or `..` only once it is cut at its first `;` or NUL, or only once it is decoded one more time; a plain `.` or `..` segment is resolved, not refused), a `router-select-provider` name the router has no node for, only one of the two cross-validation headers or a bad value, a `router-providers-block` that excludes every node that could serve the request | `400` | `REQUEST_REFUSED` |
 | the pinned node cannot be asked | `500` | `PROVIDER_UNAVAILABLE`, `The selected provider cannot be asked.` |
 | no node can serve the request: none is left in the pool, or every node is switched off or too far behind the chain tip | `503` | `NO_PROVIDERS`, `No provider can serve this request.` |
 | every node refused or dropped the connection, or no node gave an answer the router could pass back | `502` | `NO_PROVIDER_ANSWER`, `No provider answered this request.` |
