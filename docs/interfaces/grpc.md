@@ -306,8 +306,10 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
   metadata.
 - **Starting.** If the stream cannot start on a node, the router tries the next node, up
   to its retry limit (`--set-relay-retry-limit`), unless every node would refuse the
-  request the same way. A stream that does not start ends with one of these statuses, and
-  the request id is in the `router-guid` trailer:
+  request the same way. A node that takes the stream and then ends it before its first
+  message, within 30 seconds, counts as a node the stream could not start on (see the
+  table below). A stream that does not start ends with one of these statuses, and the
+  request id is in the `router-guid` trailer:
     - `RESOURCE_EXHAUSTED`, `subscription limit reached`: the router's subscription limit
       is reached.
     - `INVALID_ARGUMENT`: the method's input message does not read your request
@@ -323,6 +325,7 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 | What happens on the node's side | What your stream gets |
 | --- | --- |
 | The stream ends normally | It ends with `OK` |
+| The node ends a new stream before its first message, within 30 seconds of opening it, with any status but `OK`, `INVALID_ARGUMENT`, `ABORTED` or `CANCELLED` | The router opens the stream on the next node, up to its retry limit, as when a stream cannot start, and you stay attached: your stream goes on from that node. A write is not sent to a second node. A node that is at fault (`UNAVAILABLE`, `INTERNAL`, `DEADLINE_EXCEEDED`) is counted against it, as a failed request is. A refusal of the router's key is not, nor is the node's answer about its own data or methods (`NOT_FOUND`, `OUT_OF_RANGE`, `UNIMPLEMENTED`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`). When no attempt or node is left, your stream ends as the rows below say. A stream that stayed up longer ends or is restored as the rows below say. Routers up to v1.8.0 do not try another node. |
 | The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status, message and details, with secrets removed as on a unary call, and with the node's headers and trailers that pass the rule in [Metadata](#metadata), all as trailers. Routers up to v1.8.0 send none of them. |
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
