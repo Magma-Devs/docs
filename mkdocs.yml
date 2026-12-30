@@ -172,6 +172,7 @@ nav:
           - Redis / Valkey backend: deployment/cache/redis.md
           - Secondary cache: deployment/cache/secondary.md
       - Dashboard: deployment/dashboard.md
+      - Node Integrity Check: deployment/integrity-check.md
   - Configure:
       - configuration/index.md
       - Connect your app: api/url.md

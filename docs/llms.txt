@@ -29,6 +29,7 @@ These docs are for the open-source core (PolyForm Noncommercial license); manage
 - [Redis / Valkey backend](https://docs.magmadevs.com/deployment/cache/redis/): Run the cache against a RESP-compatible backend (Redis, Valkey, ElastiCache, MemoryDB) instead of the sidecar - persistent, shared across replicas, with Sentinel/Cluster failover and multi-region read/write split.
 - [Secondary cache](https://docs.magmadevs.com/deployment/cache/secondary/): An optional read-only second cache tier, consulted on a primary miss before falling through to upstream nodes - typically another zone's cache.
 - [Dashboard](https://docs.magmadevs.com/deployment/dashboard/): Run the monitoring dashboard for routing, cache, and provider health.
+- [Node Integrity Check](https://docs.magmadevs.com/deployment/integrity-check/): Compare your own nodes with outside nodes every hour, get an alert when one differs, and keep a signed record of every run.
 
 ## Configure
 
