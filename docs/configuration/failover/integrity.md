@@ -24,6 +24,7 @@ The threshold is `max(allowed_block_lag_for_qos_sync × gap factor, 10)` blocks.
 ## What integrity doesn't do
 
 - It doesn't catch *wrong* data when nodes all agree on the wrong answer. For that, see [cross-validation](cross-validation.md).
+- It doesn't prove that your own nodes hold the real chain. For that, see the [Node Integrity Check](../../deployment/integrity-check.md), a separate service.
 - It does not validate signatures, Merkle proofs or anything cryptographic. Cache reorg detection is not cryptographic proof validation either.
 - It does not check responses *after* they return. Once a node passes the lag filter, its response is accepted (subject to [retry](retry.md) on transport-level errors).
 
