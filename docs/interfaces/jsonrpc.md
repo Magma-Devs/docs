@@ -55,11 +55,11 @@ one error for each request in it that has an `id`, under that `id`.
 | Only one of the two cross-validation headers, or a value the router cannot use | `400` | `The cross-validation headers cannot be used: …`, or `The router-cross-validation-groups header cannot be used: …`, naming the rule |
 | Cross-validation headers that ask for more nodes or groups than the router has for the request | `400` | `The cross-validation headers ask for more providers or provider groups than can serve this request: …`, naming what to lower |
 | A body over the router's size limit, or a header block over its read buffer | `400` | `The request body is larger than the <limit> bytes the router accepts.` or `The request headers are larger than the router accepts.` |
-| A body in more than one `Content-Encoding`, or in one other than `gzip`, `deflate` or `br` | `415`, with `Accept-Encoding: gzip, deflate, br` | `The router reads a request body sent in one Content-Encoding: gzip, deflate or br.` |
+| A body in more than one `Content-Encoding`, or in one other than `gzip`, `deflate` or `br` (`identity` counts as none, and `x-gzip` and `brotli` are read as `gzip` and `br`) | `415`, with `Accept-Encoding: gzip, deflate, br` | `The router reads a request body sent in one Content-Encoding: gzip, deflate or br.` |
 | A body that does not decode as its `Content-Encoding` says | `400` | `The request body could not be decoded as its Content-Encoding says.` |
 | A subscription method over HTTP, or a batch that holds one | `400` | See [Subscriptions](#subscriptions). |
 | `GET` or `HEAD` without a WebSocket upgrade | `405`, `Allow: POST` | `This endpoint does not serve HTTP GET without a WebSocket upgrade: send JSON-RPC requests with HTTP POST.` On `/ws` and `/websocket`: `This path serves only WebSocket upgrades: an HTTP GET with Upgrade: websocket.` |
-| Any other method but `POST` and `OPTIONS` | `405`, `Allow: POST` | `This endpoint does not serve HTTP <method>.` On `/favicon.ico`, any method but `GET` and `HEAD` gets this with `Allow: GET, HEAD`. |
+| Any other method but `POST` and `OPTIONS` | `405`, `Allow: POST` | `This endpoint does not serve HTTP <method>.` On `/favicon.ico`, any method but `GET`, `HEAD` and `OPTIONS` gets this with `Allow: GET, HEAD`. |
 | A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, unless every write in it needs that add-on too | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
 
 When the router can read that a refused request is a write, or a batch that holds one, the
