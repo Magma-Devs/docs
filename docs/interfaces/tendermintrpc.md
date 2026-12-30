@@ -100,9 +100,13 @@ The router reads a reply as on JSON-RPC:
 **Two rules are Tendermint's own.**
 
 - A reply whose `result.response.code` is not `0`, with a `log` that is not empty, is a
-  node error. In practice this is how `abci_query` reports an application error. A
-  non-zero code with an empty `log` is an answer. The `log` is the application's own
-  text, so it never makes the node at fault or rate limited.
+  node error. A non-zero code with an empty `log` is an answer. The `log` is the
+  application's own text, so it never makes the node at fault or rate limited.
+  `abci_query` reports an application error this way. From v1.8.1, such an `abci_query`
+  reply under a `2xx` is the application's answer, not a node error: you get it as the
+  node sent it, without `router-identified-node-error`, and it is never cached. A chain
+  rule that reads it as data the node does not hold, or as a node that is behind, keeps
+  it a node error, and the router asks another node.
 - A `broadcast_tx_sync` whose `result.code` is not `0`, or a `broadcast_tx_commit` whose
   `result.check_tx.code` is not `0`, is a refused broadcast and a node error. See
   [Writes](#writes).
