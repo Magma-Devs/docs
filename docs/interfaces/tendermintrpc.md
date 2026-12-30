@@ -125,8 +125,9 @@ then the general JSON-RPC rules.
   height is 1000`) is `CHAIN_STATE_PRUNED` and is asked of another node. A transaction
   already in the mempool (`tx already exists in cache`) is `CHAIN_TX_ALREADY_KNOWN`. Bytes
   that do not decode as a transaction, which celestia-app answers with the Cosmos SDK's
-  reason ending in `tx parse error`, are `CHAIN_TX_REJECTED` (3014); up to v1.8.1 they
-  were `NODE_INTERNAL_ERROR`. A full mempool, a transaction that is too large, a height
+  reason ending in `tx parse error`, possibly followed by the SDK's source location in
+  brackets, are `CHAIN_TX_REJECTED` (3014); up to v1.8.1 they were `NODE_INTERNAL_ERROR`.
+  A full mempool, a transaction that is too large, a height
   above the chain's, an unknown transaction and a `broadcast_tx_commit` that timed out
   waiting for its block have rows too. A node whose configuration leaves out what you
   asked for (`transaction indexing is disabled`, `node is not persisting abci
