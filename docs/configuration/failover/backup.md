@@ -45,7 +45,7 @@ For each attempt, the router first picks from the primaries. A primary drops out
 | not connected, or at its session limit | **Yes** |
 | **rate-limited (held off after a `429`)** | **No.** A held-off primary is skipped only while another primary is ready. When every primary is held off, the one whose hold-off ends soonest is used. See [Rate-limited upstreams](retry.md#rate-limited-upstreams) |
 | **slow** | **Not directly.** After the [per-attempt window](timeout.md) the router asks the next primary while the slow attempt keeps running. A backup is asked only once every primary is busy on the request |
-| named by `router-select-provider` | **No.** The named primary answers, or the request fails. With `router-select-provider-allow-retry: true`, the named primary gets the first attempt, and if it fails, the retry goes through normal selection and can reach a backup. See [Pinning](#pinning) |
+| named by `router-select-provider` | **No.** The named node answers, or the request fails. With `router-select-provider-allow-retry: true`, the named node gets the first attempt, and if it fails, the retry goes through normal selection and can reach a backup. From v1.8.6 the name can be a backup's own. See [Pinning](#pinning) |
 
 A URL is switched off after `--bench-after` consecutive failures (default `50`). A provider is blocked when all of its URLs are switched off. Only failures that are the node's fault count: a rate limit, an unsupported method or a caller mistake does not. A read's fault that comes in the node's own error document, or on REST a redirect the router does not follow or a 2xx that is not JSON, counts only once another node answers the same request (see [The deciding attempt](#the-deciding-attempt)).
 
@@ -162,7 +162,7 @@ Things to know about this setup:
 - **The router adds `archive` only when it can read the block.** Methods that name a block or transaction by hash, such as `eth_getTransactionReceipt` or `debug_traceTransaction`, and [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898) `{"blockHash": …}` block objects are not routed to archive automatically. Send `router-extension: archive` for those.
 - **An archive backup still takes ordinary failover traffic.** When every primary is out, a plain request can be served by any backup, including the archive one. For an add-on collection such as `debug` you can prevent that with `standalone-addons: true` on the URL: that URL then serves only its add-ons. `standalone-addons` has no effect on `archive`, because `archive` is an extension of the normal API rather than a separate set of methods.
 - **Check that the backup passed its checks.** Backups are verified at startup the same way primaries are, add-on by add-on. A backup that fails its `archive` or `debug` check does not serve that add-on. Run `smartrouter health <config> --include-backup` (without `--include-backup`, `health` checks primaries only).
-- **When no node in either tier declares an add-on**, a request for it fails with `No Providers For Addon` and no node is contacted. When no node declares the `archive` extension, the request is served by an ordinary node, and a caller who asked for it with `router-extension` gets `Router-Extension-Unavailable: archive` on the reply.
+- **When no node in either tier declares an add-on**, a request for it fails and no node is contacted. On JSON-RPC, Tendermint RPC and REST the reply is `503` with the router's `NO_PROVIDERS` error (see [What the caller gets when neither tier can serve](#what-the-caller-gets-when-neither-tier-can-serve)). The router's log line, and a gRPC client's error, say `No Providers For Addon`. Routers up to v1.8.0 answer `500` and `No Providers For Addon`. When no node declares the `archive` extension, the request is served by an ordinary node, and a caller who asked for it with `router-extension` gets `Router-Extension-Unavailable: archive` on the reply.
 
 ## What the caller gets when neither tier can serve
 
@@ -173,9 +173,9 @@ The reply depends on whether any node answered:
 - **A write that no node served.** On JSON-RPC and Tendermint RPC, the reply can differ from a read's. See the write rows in the table.
 - **An EVM transaction send that a node already holds.** A node's `already known` answer counts as accepted, and the caller gets it instead of the other nodes' errors. See [A write a node holds is accepted](#a-write-a-node-holds-is-accepted).
 
-Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. A request that reached no node at all, such as `No pairings available.`, carries them too, but has no `Router-Provider-Address`, because no node was asked. Its request id is in the `Router-Guid` header and in the body.
+Both kinds of reply carry the usual [response headers](../../api/directives.md#response-headers), and `Router-Provider-Address` names every node asked. A request that reached no node at all, such as one no node can serve, carries them too, but has no `Router-Provider-Address`, because no node was asked. Its request id is in the `Router-Guid` header and in the body.
 
-These are JSON-RPC replies. Tendermint RPC and GraphQL return the same statuses for a read and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format. REST passes a node's answer through the same way, but when the router answers a REST request itself, it uses its own error object and statuses: see [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes). For a write, the write rows differ by interface, and REST's are in [On REST](#on-rest).
+These are JSON-RPC replies, and Tendermint RPC's are the same. REST and GraphQL return the same statuses for a read, except that GraphQL answers a request no node can take with `500`, and pass a node's answer through the same way. GraphQL and gRPC return the router's own errors in their own error format, and REST uses its own error object: see [Replies the router writes](../../interfaces/rest.md#replies-the-router-writes). For a write, the write rows differ by interface, and REST's are in [On REST](#on-rest).
 
 | Situation | HTTP status | Body |
 |---|---|---|
@@ -184,16 +184,18 @@ These are JSON-RPC replies. Tendermint RPC and GraphQL return the same statuses 
 | every node answered with an HTTP error status, such as `500` or `503` | the node's status | the node's body as is, whether JSON, HTML or empty |
 | every node was rate-limited (`429`) | `429` | the node's body as is. The node's `Retry-After` is not forwarded |
 | some nodes were rate-limited and the others answered with an error status | the error status, or `429` when the others answered `401`, `402` or `403` | that node's body as is. An error beats a rate limit: one `503` next to two `429`s is the `503`. A rate limit beats a refusal of the router's key: one `429` next to a `403` is the `429` |
-| every node refused or dropped the connection | `502` | `no answer from upstream: <cause>` |
-| no node answered before the budget ended | `504` | `no answer from upstream within <budget>` |
+| every node refused or dropped the connection | `502` | the router's error `-32093` (`NO_PROVIDER_ANSWER`): `No provider answered this request.` |
+| no node answered before the budget ended | `504` | `-32093` (`NO_PROVIDER_ANSWER`): `No provider answered this request within <budget>.` |
 | a JSON-RPC or Tendermint RPC write that may have reached a node: a node was silent, the connection broke after the send, or the answer was a `5xx`, a `429` or not JSON-RPC at all. An EVM transaction send that a node answered `already known` inside HTTP 200 is the exception: see the `already known` row | `200` | the router's error `-32096` (`OUTCOME_UNKNOWN`): `Status unknown - this transaction may have been broadcast. …`, with `Router-Write-Outcome: unknown` and, when the router can compute it, `Router-Tx-Hash`. Look the transaction up before you sign a new one |
 | a JSON-RPC or Tendermint RPC write that every node refused with `401`, `402` or `403` | the node's status | the node's answer as is, with `Router-Write-Outcome: rejected` |
 | a JSON-RPC or Tendermint RPC write that never left the router: no node could be selected, the pinned node cannot be asked, or every connection was refused | `200` | the router's error, for example `No provider answered - this transaction was not sent.`, with `Router-Write-Outcome: not_sent` |
-| no node could be selected at all | `500` | `No pairings available.`, with `Router-Guid` and no `Router-Provider-Address` |
-| an add-on no node declares | `500` | `No Providers For Addon …`, with `Router-Guid` and no `Router-Provider-Address` |
+| no node could be selected at all | `503` | `-32092` (`NO_PROVIDERS`): `No provider can serve this request.`, with `Router-Guid` and no `Router-Provider-Address` |
+| an add-on no node declares | `503` | the same `-32092` (`NO_PROVIDERS`) reply. The router's log line says `No Providers For Addon` |
 | an extension no node can serve (`router-extension: archive`) | `200` | an ordinary node's answer, with `Router-Extension-Unavailable` |
 
-Before it gives up on blocked nodes, the router lends one switched-off URL to the request as a last chance: blocked primaries first, then blocked backups. So when everything is blocked, the caller usually gets that node's own answer or error rather than `No pairings available.`.
+Before it gives up on blocked nodes, the router lends one switched-off URL to the request as a last chance: blocked primaries first, then blocked backups. So when everything is blocked, the caller usually gets that node's own answer or error rather than the router's `NO_PROVIDERS` reply.
+
+Routers up to v1.8.0 answer the `502` and `504` rows with `-32000` and `no answer from upstream: <cause>` or `no answer from upstream within <budget>`, and a request no node could be selected for, or an add-on no node declares, with `500` and `No pairings available.` or `No Providers For Addon …`.
 
 **No header says that a backup served a reply.** `Router-Provider-Address` names the node, so to see a backup you have to know which names are backups. When the request was retried, the header lists every node asked, in order, and the node whose answer was returned is last. When no node answered, it lists the nodes asked. See [Observability](#observability).
 
@@ -245,12 +247,14 @@ This describes routers built after v1.8.0. Up to v1.8.0, a REST write that no no
 
 ### Pinning
 
-[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names a **primary**. A backup cannot be pinned: naming one fails the request with `500` and `Selected provider not available`. A pin also never falls through to the backups. If the pinned primary is blocked, the request fails the same way, and no other node is tried. If it is busy, the request also fails at once, with `Selected provider cannot be retried`. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A name the router has no node for gets `400` and `Selected provider is not configured`. On REST these replies are the router's [error object](../../interfaces/rest.md#replies-the-router-writes): `500` with `PROVIDER_UNAVAILABLE` for a pin it cannot use, and `400` with `REQUEST_REFUSED` for a name it has no node for. A REST write gets the same status and also carries `Router-Write-Outcome: not_sent`.
+[`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) names one node, a primary or, from v1.8.6, a **backup**. A backup you name is asked even while the primaries are healthy. A pin never falls through to another node, in either tier. The request fails, and no other node is tried, when the named node is blocked, is busy, or does not serve the request. A pin does not switch a blocked backup back on. When a name differs only in letter case from a primary and from a backup, and is spelled like neither, the request fails too. Up to v1.8.5 a backup cannot be pinned: naming one fails the request the same way.
 
-What happens once the named primary is asked depends on the headers:
+On JSON-RPC, Tendermint RPC and REST such a failure is `500` with the router's `PROVIDER_UNAVAILABLE` error, `The selected provider cannot be asked.` The router's log line names the cause: `Selected provider not available`, `Selected provider cannot be retried` (a busy node) or `Selected provider name matches more than one provider`. Routers up to v1.8.0 put that sentence in the reply. A JSON-RPC or Tendermint RPC write that fails one of these ways gets `200` with `Router-Write-Outcome: not_sent` instead, because it was never sent. A REST write keeps the `500` and also carries `Router-Write-Outcome: not_sent`. A name the router has no node for gets `400` and `REQUEST_REFUSED`, `Selected provider is not configured.`
 
-- **`router-select-provider` alone.** The named primary answers, or the request fails. Its error goes back to the caller as is, with no `Router-Retries` header. If it stays silent, the caller gets `504` when the budget ends. Nothing is sent to another node, so a backup is never asked.
-- **With `router-select-provider-allow-retry: true`.** The pin covers the first attempt only. If the primary returns an error or is slow, the retry or hedge goes through normal selection: the other primaries first, then the backups.
+What happens once the named node is asked depends on the headers:
+
+- **`router-select-provider` alone.** The named node answers, or the request fails. Its error goes back to the caller as is, with no `Router-Retries` header. If it stays silent, the caller gets `504` when the budget ends. Nothing is sent to another node, so a backup is asked only when it is the node you named.
+- **With `router-select-provider-allow-retry: true`.** The pin covers the first attempt only. If the named node returns an error or is slow, the retry or hedge goes through normal selection: the other primaries first, then the backups.
 
 A [sticky](#sticky-sessions) request behaves like `router-select-provider` alone, with or without `router-select-provider-allow-retry`.
 

@@ -34,7 +34,7 @@ The `/walletsolidity/…` methods are the spec's `solidity` add-on. So:
 - A `/wallet/…` request goes to any `rest` URL of the chain that serves the base collection.
 - A `/walletsolidity/…` request goes only to a URL whose `addons` include `solidity`. A URL without it is never asked. That matters, because a full-node URL typically answers `/walletsolidity/…` with an HTML `405` page.
 - When no primary URL declares `solidity`, a backup that declares it serves the request. See [Backup tier](../../configuration/failover/backup.md).
-- When no URL in either tier declares `solidity`, the request fails with `500` `No Providers For Addon`, and no upstream is contacted.
+- When no URL in either tier declares `solidity`, the request fails with `503` and the router's `NO_PROVIDERS` error, and no upstream is contacted. Routers up to v1.8.0 answer `500` and `No Providers For Addon`.
 
 At startup the router runs the spec's `solidity` check on every URL that declares the add-on. A URL that fails it does not serve the add-on.
 

@@ -399,7 +399,7 @@ router's own error in its `router-error` trailer, shown in the second column.
 
 | Status | `router-error` | When |
 | --- | --- | --- |
-| `INVALID_ARGUMENT` (3), with one fixed sentence | `REQUEST_REFUSED` | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
+| `INVALID_ARGUMENT` (3), with one fixed sentence | `REQUEST_REFUSED` | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured.`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
 | `UNIMPLEMENTED` (12), `The router does not serve this method` | `REQUEST_REFUSED` | The chain's spec switches the method off, or serves nothing on gRPC. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | `UNIMPLEMENTED` (12), `The router does not serve this gRPC call type: ...` | `REQUEST_REFUSED` | A call the router does not serve. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | `UNIMPLEMENTED` (12), `The request was not sent: no provider asked describes this method` | `REQUEST_REFUSED` | A JSON request, and every node the router asked says it does not describe the method. No node received it. |
@@ -468,8 +468,8 @@ IP address in one is written `[address]`.
 | --- | --- |
 | `No pairings available.` | No node can take the request. |
 | `No Providers For Addon` | The method needs an add-on that no node serves. |
-| `Selected provider not available` | `router-select-provider`, or with `--shared-state` a sticky session's binding, names a node the router cannot use for the request: a backup, a blocked node, or one that does not serve the request. |
-| `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case. |
+| `Selected provider not available` | `router-select-provider`, or with `--shared-state` a sticky session's binding, names a node the router cannot use for the request: a blocked node, or one that does not serve the request. Up to v1.8.5, also a backup. |
+| `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case, and is spelled like neither. |
 | `Selected provider cannot be retried` | The pinned node is busy, or the request's own `router-providers-block` names it. |
 | `Sticky session provider cannot be retried` | The sticky session's node already failed this request, or the request's own `router-providers-block` names it. |
 | `Sticky session provider cannot take this request; a sticky request is not served by another provider` | The sticky session's node is busy. |
@@ -603,7 +603,7 @@ grpcurl -plaintext -H 'router-select-provider: no-such-node' \
 ```text
 ERROR:
   Code: InvalidArgument
-  Message: Selected provider is not configured
+  Message: Selected provider is not configured.
 ```
 
 **A pin on a node the router cannot use.** The refusal arrives as `UNAVAILABLE`, with the
