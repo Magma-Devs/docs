@@ -302,21 +302,24 @@ and so is any header an upstream sends under a router-owned name. When the route
 node's failed answer over HTTP, such as its `429` or a `503`, it carries the node's
 `Retry-After` as the node sent it. The router also reads that header to decide how long to
 [hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and a reply
-the router writes itself never carries one. The `Date` header is the router's own. A cached
-reply is filtered the same way when it is served, from either cache tier.
+the router writes itself never carries one. Up to v1.8.1 the router did not forward the node's
+`Retry-After`. The `Date` header is the router's own. A cached reply is filtered the same way
+when it is served, from either cache tier.
 
-A failed answer, a `5xx` or a `429`, that a node sends in a content coding (`gzip`, `deflate`,
-`br`, `zstd`, or several of them) is decoded before the router reads it, and the router's
-decode of it is bounded at 1 MiB across its codings. On REST and GraphQL a `501` is not a
-failed answer. A failed answer goes back decoded, without a `Content-Encoding`, whatever
-coding the node sent it in. A coding name the router does not know, on a body that is JSON as
-it came, is read as no coding.
+An answer under any status but a `2xx` that a node sends in a content coding (`gzip`,
+`deflate`, `br`, `zstd`, or several of them) is decoded before the router reads it, within
+1 MiB across its codings. It goes back decoded, without a `Content-Encoding`, whatever coding
+the node sent it in. A coding name the router does not know, on a body that is JSON as it
+came, is read as no coding. Routers v1.8.2 and v1.8.3 decode only a `5xx` or a `429` this way,
+and not a `501` on REST and GraphQL.
 
-The router cannot check a failed answer it cannot decode, so it never forwards one: a coding
-it does not decode, a body that does not decode as its `Content-Encoding` says, or one whose
-decode by the router runs past 1 MiB. A `429` goes back as the node's `429`, with its
-`Retry-After` and no body. A `5xx` counts as no answer: the router tries another node, and
-answers `502` with its own `NO_PROVIDER_ANSWER` error when none answers.
+The router cannot check such an answer when it cannot decode it, so it never forwards one: a
+coding it does not decode, a body that does not decode as its `Content-Encoding` says, or one
+whose decode runs past 1 MiB. A `429` goes back as the node's `429`, with its `Retry-After`
+and no body. Any other status counts as no answer: the router tries another node, and answers
+`502` with its own `NO_PROVIDER_ANSWER` error when none answers (on GraphQL, `500` for a `4xx`
+or a `501`). A write that every node answered this way gets `OUTCOME_UNKNOWN`, because it may
+have run.
 
 ## Operator restrictions
 
