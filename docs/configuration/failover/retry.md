@@ -64,7 +64,7 @@ Three startup flags control batch handling:
 |---|---|---|
 | `--disable-batch-request-retry` | `true` | Batches get no retry or failover. Set it to `false` to retry batches like single requests. Only do this if your clients never put writes in a batch. |
 | `--batch-node-error-on-any` | `false` | Decides when a batch response counts as a node error. By default, a batch is an error only if **no** sub-request succeeded, so one success hides failed sub-requests. Set it to `true` to count a batch as an error if **any** sub-request failed. |
-| `--max-batch-request-size` | `0` (unlimited) | Largest batch accepted. A larger batch is refused with `400` before it reaches a node (see [Requests the router answers itself](../../interfaces/jsonrpc.md#requests-the-router-answers-itself)). The router's log names the error [`PROTOCOL_BATCH_SIZE_EXCEEDED`](../../reference/error-codes.md) (`1022`). |
+| `--max-batch-request-size` | `0` (unlimited) | Largest batch accepted. A larger batch is rejected before it reaches a node, with [`PROTOCOL_BATCH_SIZE_EXCEEDED`](../../reference/error-codes.md) (`1022`). |
 
 With the default `--disable-batch-request-retry true`, `--batch-node-error-on-any` does not change whether a batch is retried. It still decides whether the batch response counts as a node error.
 
