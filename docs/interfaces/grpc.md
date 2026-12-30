@@ -155,8 +155,8 @@ decode as a transaction, is the node refusing the transaction. It gets the code 
 other `UNKNOWN`, whatever its code, goes to the message rules above and the table below: for
 example `codespace sdk code 26: invalid height: … is not ready; please wait for first block`,
 which a node answers before it has a block, is `UNKNOWN_ERROR` (0). What reaches you is in
-[Writes](#writes). Up to v1.8.1, the decode refusal was `UNKNOWN_ERROR` (0), retried, and it
-lowered the node's availability score.
+[Writes](#writes). Up to v1.8.1, the decode refusal was `UNKNOWN_ERROR` (0), and it lowered the
+node's availability score.
 
 The general rules follow, and the first match decides. *Counts against the node* means
 the reply is evidence that the node is broken: the node is marked unhealthy and its
