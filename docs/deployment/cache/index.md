@@ -123,7 +123,8 @@ The cache lookup is skipped for:
   answers to these are not written either;
 - a request carrying
   [`router-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh). Its answer
-  is written and replaces the entry;
+  is not written either, so an entry already in the cache stays until it expires (up to
+  v1.7.6, the answer was written and replaced the entry);
 - a request running [cross-validation](../../configuration/failover/cross-validation.md),
   which needs fresh answers from several nodes to compare;
 - a retry after a node error the cache answered, which would find the same entry again;
@@ -131,8 +132,8 @@ The cache lookup is skipped for:
   [`router-select-provider`](../../api/directives.md#pin-to-a-specific-node),
   [`router-stickiness`](../../api/directives.md#keep-a-session-on-one-node) or
   [`router-providers-block`](../../api/directives.md#steer-node-selection). It is answered by a
-  node it allows, never by an entry another node wrote. A request that names or keeps a node
-  does not write the cache either. The answer to a request that only excludes nodes is still
+  node it allows, never by an entry another node wrote, and its answer is not written to the
+  cache either. Up to v1.8.5, the answer to a request that only excludes nodes was still
   cached for other requests.
 
 On v1.6.7 and earlier the cache was read first, so a request that named or kept a node

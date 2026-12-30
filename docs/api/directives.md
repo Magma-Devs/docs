@@ -18,9 +18,9 @@ The `router-*` and `Router-*` header names on this page are available from v1.7.
 | `router-select-provider` | [Pin](#pin-to-a-specific-node) the request to one named upstream. The cache is neither read nor written. |
 | `router-select-provider-allow-retry` | `true` lets [failover](../configuration/failover/index.md) policies use the rest of the pool after the [pinned](#pin-to-a-specific-node) upstream fails. |
 | `router-stickiness` | [Keep a session](#keep-a-session-on-one-node) on one upstream across replicas. The cache is neither read nor written. |
-| `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). The cache is not read. |
+| `router-providers-block` | [Exclude](#steer-node-selection) named nodes (comma-separated). The cache is neither read nor written. |
 | `router-extension` | [Force an extension](#override-the-extension) such as `archive`. |
-| `router-force-cache-refresh` | [Bypass the cache](#force-a-cache-refresh) and refresh the entry. |
+| `router-force-cache-refresh` | [Bypass the cache](#force-a-cache-refresh) for this request. The answer is not cached. |
 | `router-relay-timeout` | [Override the per-attempt timeout](#override-the-per-attempt-timeout) (Go duration). |
 | `router-cross-validation-max-participants` + `router-cross-validation-agreement-threshold` | [Request cross-validation](#request-cross-validation). |
 | `router-cross-validation-groups` | [Limit cross-validation](#limit-cross-validation-to-some-groups) to the nodes of the named groups (comma-separated `group-label` names). |
@@ -44,9 +44,9 @@ The name can be a `direct-rpc` (primary) node or, from v1.8.6, a [backup](../con
     `router-select-provider-allow-retry: true`, a retry can go to another node). The answer
     is not written to the cache either: the caller asked
     for that node's view, and the cache holds the chain's answer. The same holds for
-    [`router-stickiness`](#keep-a-session-on-one-node). A request that only excludes nodes
-    with [`router-providers-block`](#steer-node-selection) skips the read too, and its answer
-    is written.
+    [`router-stickiness`](#keep-a-session-on-one-node). It holds too for a request
+    that only excludes nodes with [`router-providers-block`](#steer-node-selection). Up to
+    v1.8.5, that request skipped the read but its answer was written.
 
     On v1.6.7 and earlier, the cache was read first: a pinned request with a warm entry was
     answered from the cache and never reached the named node, even when that node was
@@ -118,11 +118,16 @@ One case is decided by configuration: a request for a method the chosen node has
 router-force-cache-refresh: true
 ```
 
-This header bypasses the cache for this request. The relay goes upstream, and the router returns the response and refreshes the cache entry.
+This header keeps the request out of the cache both ways. The router does not look the request up, so the relay goes upstream. It does not write the answer to the cache either. You get a fresh answer, and nothing changes for anyone else. An entry already in the cache stays as it was, and requests without the header keep getting it until it expires.
 
 The header's **presence** triggers the refresh, not its value. `router-force-cache-refresh: false` (or any other value) still forces it. Send the header only when you want a refresh.
 
-**When to use:** a known-stale entry, a suspected reorg, or a check after a deploy. A request that names, keeps or excludes a node already skips the cache (see [the pin note](#pin-to-a-specific-node)).
+**When to use:** you want a node's answer and not the cache's: a suspected stale entry, a suspected reorg, or a check after a deploy. A request that names, keeps or excludes a node already skips the cache (see [the pin note](#pin-to-a-specific-node)).
+
+!!! note "v1.7.6 and earlier wrote the answer to the cache"
+    On those versions the router wrote the refreshed answer to the cache, replacing the
+    entry for every later request without the header. From v1.8.0 a refresh does not change
+    the cache.
 
 ```bash
 curl -X POST http://127.0.0.1:3360 \
@@ -171,7 +176,7 @@ router-providers-block: my-eth-upstream-3,my-eth-upstream-4
 | Header | Effect |
 |---|---|
 | `router-select-provider` | Pin one named node for this request (the [pin](#pin-to-a-specific-node) header). The cache is neither read nor written. |
-| `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. The cache is not read, so an answer an excluded node gave earlier is never returned from it. |
+| `router-providers-block` | Comma-separated nodes to **exclude** from selection for this request. Selection picks from the rest of the pool. The cache is neither read nor written, so an answer an excluded node gave earlier is never returned from it. |
 
 You can exclude any number of nodes. The router ignores spaces around the commas. The exclusion also applies to backup nodes. If the list covers every node that could serve the request, the request fails. On JSON-RPC and Tendermint RPC a read gets `500` with `PROVIDER_UNAVAILABLE` and `No provider this request could be sent to can be asked.`, and a write gets `200` with the same code and `Router-Write-Outcome: not_sent`. REST refuses the request with `400` and `REQUEST_REFUSED`. A request for an extension such as `archive` is the exception: when the list covers every node with the extension, an ordinary node serves it without the extension, as in [Override the extension](#override-the-extension). The router never falls back to a node you excluded.
 
