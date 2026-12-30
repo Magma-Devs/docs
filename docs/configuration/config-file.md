@@ -309,6 +309,12 @@ upstream may not compress at all.
   the router at startup.
 - Only `http(s)://` URLs use it. `ws(s)://` and `grpc(s)://` URLs ignore it.
 - An upstream that answers uncompressed anyway is read as it is.
+- An answer under any status but a `2xx` that an upstream sends in another coding anyway
+  (`deflate`, `br`, `zstd`, or several) is decoded before the router reads it. See
+  [Upstream response headers](../api/directives.md#upstream-response-headers).
+- A gzip reply that inflates past 128 MiB, or past 1 MiB under a status of `400` or more, is
+  not served, and the router asks another node. A `429` past the limit goes back without its
+  body when no other node answers. Up to v1.8.4 a reply under a status below `400` had no limit, and up to v1.8.1 no gzip reply had one.
 
 ### `grpc-config` - gRPC descriptors
 

@@ -304,11 +304,28 @@ ledger-state headers (`x-aptos-chain-id`, `x-aptos-ledger-version`,
 `x-aptos-block-height`, `x-aptos-oldest-block-height`, `x-aptos-cursor`). A vendor's edge and
 product headers (`server`, `cf-ray`, its CORS policy, cookies, quota counters) are dropped,
 and so is any header an upstream sends under a router-owned name. When the router returns a
-node's `429`, it carries the node's status and body but not its `Retry-After`: the router
-reads that header to decide how long to
-[hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and does not
-forward it. The `Date` header is the router's own. A cached reply is filtered the same way
+node's failed answer over HTTP, such as its `429` or a `503`, it carries the node's
+`Retry-After` as the node sent it. The router also reads that header to decide how long to
+[hold the node off](../configuration/failover/retry.md#rate-limited-upstreams), and a reply
+the router writes itself never carries one. Up to v1.8.1 the router did not forward the node's
+`Retry-After`. The `Date` header is the router's own. A cached reply is filtered the same way
 when it is served, from either cache tier.
+
+An answer under any status but a `2xx` that a node sends in a content coding (`gzip`,
+`deflate`, `br`, `zstd`, or several of them) is decoded before the router reads it, within
+1 MiB across its codings. It goes back decoded, without a `Content-Encoding`, whatever coding
+the node sent it in. A coding name the router does not know, on a body that is JSON as it
+came, is read as no coding. Routers v1.8.2 and v1.8.3 decode only a `5xx` or a `429` this way,
+and not a `501` on REST and GraphQL. Up to v1.8.1 the router decodes only a lone `gzip`,
+with no limit, and reads any other coding as it came.
+
+The router cannot check such an answer when it cannot decode it, so from v1.8.2 it never
+forwards one: a coding it does not decode, a body that does not decode as its
+`Content-Encoding` says, or one whose decode runs past 1 MiB. A `429` goes back as the node's `429`, with its `Retry-After`
+and no body. Any other status counts as no answer: the router tries another node, and answers
+`502` with its own `NO_PROVIDER_ANSWER` error when none answers (on GraphQL, `500` for a `4xx`
+or a `501`). A write that every node answered this way gets `OUTCOME_UNKNOWN`, because it may
+have run.
 
 ## Operator restrictions
 
