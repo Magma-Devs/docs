@@ -85,7 +85,9 @@ JSON-RPC page); this table lists the ones a Tendermint RPC client meets most.
 The `id` follows the request:
 
 - **`POST` with one request:** your `id`. A request with no `id` gets `id: null`.
-- **`POST` with a batch, or a body that is not JSON:** one error, under `id: null`.
+- **`POST` with a batch, or a body that is not JSON:** one error, under `id: null`. A
+  batch that holds a write and a request that needs an add-on is the exception: one error
+  for each request in it that has an `id`, under that `id`.
 - **`GET`:** `id: -1`, as CometBFT answers a URI request.
 
 `error.data.router_error` names the router error, and `error.data.guid` is the request id,
