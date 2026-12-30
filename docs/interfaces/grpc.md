@@ -1,6 +1,6 @@
 ---
 title: "gRPC"
-description: "How Smart Router serves gRPC: what the listener accepts, reflection and descriptors, which metadata passes, how it reads a node's status, how writes and streaming work, and the statuses the router sends itself."
+description: "How Smart Router serves gRPC: what the listener accepts and refuses, reflection and descriptors, which metadata passes, how it reads a node's status, how writes and streaming work, the health check, and the statuses the router sends itself."
 ---
 
 # gRPC
@@ -17,14 +17,14 @@ sends itself.
 | --- | --- |
 | A unary call to any service and method | Forwards your request bytes unchanged to a node on the same method path. Bytes that are not a valid protobuf message are refused with `INVALID_ARGUMENT`, and no node is asked. |
 | A call to a method the chain's spec does not list | Forwards it anyway. If that node refuses it, for example with `UNIMPLEMENTED`, the refusal is the answer and no other node is asked. |
-| A method the chain's spec switches off | Refused with `UNIMPLEMENTED`, `The router does not serve this method`. No node is asked. |
+| A method the chain's spec switches off (`"enabled": false`) | Refused with `UNIMPLEMENTED`, `The router does not serve this method`. No node is asked. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | A method the chain's spec marks as a write, for example `cosmos.tx.v1beta1.Service/BroadcastTx` | Sends it to several nodes at once. See [Writes](#writes). |
 | A server-streaming call to a method the chain's spec declares as a subscription | Opens a stream. See [Streaming](#streaming). |
-| Any other server-streaming call | Refused with `UNIMPLEMENTED`. See [Streaming](#streaming). |
-| A client-streaming or bidirectional-streaming call | Refused with `UNIMPLEMENTED`. See [Streaming](#streaming). |
+| Any other server-streaming call | Refused with `UNIMPLEMENTED`. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
+| A client-streaming or two-way-streaming call | Refused with `UNIMPLEMENTED`. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | Server reflection, for example `grpcurl list` | Answered by the router. See [Reflection and descriptors](#reflection-and-descriptors). |
-| `grpc.health.v1.Health` | Answered by the router. It never reaches a node. |
-| gRPC-Web | Served on the same port. |
+| `grpc.health.v1.Health` | Answered by the router, with the same answer as the HTTP health check. It never reaches a node. See [Health check](#health-check). |
+| gRPC-Web | Served on the same port, by the same rules and with the same statuses as gRPC. |
 | A JSON request body (first byte `{` or `[`) | Converted to protobuf with the method's descriptor. The reply is protobuf. JSON that the method's message cannot read is refused with `INVALID_ARGUMENT`. When no node gives the router the method's descriptor, the request reaches no node (see [Replies the router writes](#replies-the-router-writes)). |
 | `GET` on the health path (default `/router/health`) | `200 Healthy` or `503 Unhealthy` |
 | `OPTIONS` | `204`, with the CORS headers |
@@ -87,14 +87,17 @@ every request through them fails.
 **From you to the node:**
 
 - The router forwards only the headers the chain's spec declares for gRPC. For Cosmos
-  Hub, that is `x-cosmos-block-height` and `grpc-metadata-x-cosmos-block-height`.
+  Hub, that is `x-cosmos-block-height` and `grpc-metadata-x-cosmos-block-height`. For Sui,
+  it is `x-sui-client-protocol-version`, which Sui's own clients send and which picks the
+  shape of a `SimulateTransaction` reply. A forwarded header is part of the cache key.
 - [Request headers](../api/directives.md) such as `router-stickiness` are read by the
   router and not forwarded.
 - The router adds the node URL's `auth-headers` and, when tracing is on, the trace
   headers.
 - The client's IP is not sent. `ip-forwarding` has no effect on gRPC.
 - A header value gRPC cannot send (a byte outside printable ASCII, on a key that does
-  not end in `-bin`) is refused with `UNKNOWN` before any node is called.
+  not end in `-bin`) is refused with `INVALID_ARGUMENT` and
+  `gRPC header "<name>" has a value gRPC cannot send` before any node is called.
 - On a stream, none of your metadata goes to the node. The URL's auth headers still do.
 
 **From the node to you:**
@@ -102,6 +105,13 @@ every request through them fails.
 - The router passes only the node's `Content-Type`, `Content-Encoding`, `Retry-After`
   and `Date`, plus the headers the chain's spec declares for replies. The same rule
   applies to the node's trailers.
+- On Sui, the spec declares the headers a Sui node puts on every reply, and they reach you
+  with the node's values: `x-sui-checkpoint-height`, `x-sui-timestamp-ms`,
+  `x-sui-timestamp`, `x-sui-epoch`, `x-sui-chain-id`, `x-sui-chain`,
+  `x-sui-lowest-available-checkpoint` and `x-sui-lowest-available-checkpoint-objects`. The
+  node's `server` header does not. A stream gets none of them while it runs. When the node
+  ends a stream with a refusal whose status reaches you, the ones it sends come as
+  trailers (see [Streaming](#streaming)).
 - On success the node's headers come as response headers and its trailers as trailers.
   An error reply is trailers-only, so on an error both come as trailers.
 - The router adds its own [response headers](../api/directives.md#response-headers). On
@@ -179,19 +189,29 @@ retried and count against the node.
 | The node's name does not resolve | `PROTOCOL_DNS_FAILURE` (1003) |
 | Network or host unreachable | `PROTOCOL_NETWORK_UNREACHABLE` (1009) |
 | Any other failure to reach the node, for example a failed TLS handshake | `PROTOCOL_PROVIDER_UNAVAILABLE` (1012) |
-| The connection broke after the call went out and before the node's status came back | `PROTOCOL_CONNECTION_RESET` (1005) or `PROTOCOL_CONNECTION_CLOSED` (1006) |
+| The connection broke during the call, before the node's status arrived: a reset, a closed connection, a stream reset by the node's side | `PROTOCOL_CONNECTION_RESET` (1005) or `PROTOCOL_CONNECTION_CLOSED` (1006) |
+
+A connection that breaks during the call is not the node's answer, even though gRPC
+reports it as `UNAVAILABLE`. It counts as no answer whether it breaks before any reply byte
+or after the reply's headers. A write the node had may have run, so it is not sent again
+(see [Writes](#writes)). The `UNAVAILABLE` row in the first table is only for a status the
+node sent.
 
 A call the router cancelled itself, for example because you went away or another node
-answered first, does not count against the node. Nor does a call that ended at the
-deadline you set. A `DEADLINE_EXCEEDED` or `CANCELED` the node sends before the router's
-deadline is the node's own error, in the first table.
+answered first, does not count against the node. Neither does a call that ends at your own
+deadline (`grpc-timeout`): the router stops waiting, and no node is blamed. A
+`DEADLINE_EXCEEDED` or `CANCELED` the node sends before the router's deadline is the
+node's own error, in the first table.
 
 **When every node fails**, you get one node's own status, picked by kind: an error about
 your request (one that is not retried) first, then a node that does not hold the data or
 serve the method, then a node fault or an unknown status, then a rate limit, and last a
-node that refuses the router's credentials. Among equals, the first to arrive wins. When
-no node answered at all, the router answers itself (see
-[Replies the router writes](#replies-the-router-writes)).
+node that refuses the router itself, such as its credentials or plan. Among equals, the
+first to arrive wins. **When no node answered**, you get the router's own status,
+`UNAVAILABLE` or `DEADLINE_EXCEEDED` (see
+[Replies the router writes](#replies-the-router-writes)), never the connection's error
+text. A write that a node may have received, because its connection broke or it timed
+out, gets `UNKNOWN` instead, with the message [Writes](#writes) gives for its method.
 
 ## Writes
 
@@ -208,7 +228,13 @@ every interface (see [Writes on every interface](index.md#writes-on-every-interf
   `concordium.v2.Queries/SendBlockItem`, the message starts with
   `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast`, and names
   the hash to look up when the router can compute it. On any other write, the message
-  contains `transaction status unclear`.
+  contains `transaction status unclear`. A node whose connection broke while it had the
+  write may have received it.
+- A write the router refuses in
+  [its own words](#refusals-the-router-answers-in-its-own-words), for example on a pin it
+  cannot use, gets `UNAVAILABLE` only when the reply says no copy was sent
+  (`router-write-outcome: not_sent`). Otherwise it gets `UNKNOWN` with the same sentence,
+  since a copy may have reached a node.
 - A node error that arrives after another node accepted the write does not count against
   that node.
 
@@ -236,6 +262,19 @@ The reply to these three writes carries
 the router can compute it. On an error both come as trailers. A node's `INVALID_ARGUMENT`
 that reaches you as the node sent it carries neither.
 
+On Sui the write is `sui.rpc.v2.TransactionExecutionService/ExecuteTransaction`. The router
+reads each node's error by Sui's own meaning:
+
+- `RESOURCE_EXHAUSTED` is a throttle, with or without a retry delay. The node is held off
+  for the delay it names, or for the default hold-off, and the write is not sent again.
+  The transaction may still run: the node keeps sending it after it answers. Look the
+  transaction up before you sign a new one.
+- `FAILED_PRECONDITION` means the transaction's objects are locked by another transaction.
+  It does not count against the node.
+
+`SimulateTransaction` is a read, and it is never cached, because nodes on different versions
+answer it differently.
+
 !!! note "A refused transaction arrives with status OK"
     A Cosmos node that refuses a transaction at its first check still replies `OK`, with
     a `tx_response.code` that is not `0`. The router reads that code and waits for the
@@ -252,64 +291,164 @@ a subscription. Cosmos Hub declares none, so it has no streaming. Sui's spec dec
 three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` and
 `SubscribeTransactions`.
 
-- **Calls the router does not serve** are refused with `UNIMPLEMENTED` and the message
-  `The router does not serve this gRPC call type: it serves single-reply calls, and the server streams the chain spec names as subscriptions`.
-  These are a server-streaming call to any other method, a client-streaming call and a
-  bidirectional-streaming call. When the router holds the method's descriptor, it refuses
-  the call before any node is asked. When it does not, the call goes out as a unary call,
-  and is refused the same way once the node sends a second reply or none, or once you send
-  a second message. Such a call is not retried, and no node is marked unhealthy.
+- **Other server-streaming calls** are refused with `UNIMPLEMENTED`. See
+  [Calls the router does not serve](#calls-the-router-does-not-serve).
 - **Shared.** Clients that call the same method with the same request bytes share one
-  stream on the node. Each client gets its own subscription id, in the response header
-  `x-router-grpc-sub-id`. The node's stream closes when the last client leaves.
+  stream on the node. When the router would place a new one on another node first, for
+  example because this node left rotation, it opens one there, and later clients share
+  that one once it is up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. Each client gets its own subscription id, in
+  the response header `x-router-grpc-sub-id`. The node's stream closes when the last
+  client leaves.
 - **Messages.** The router decodes each message from the node with the method's
   descriptor and encodes it again before it sends it to its clients. A message carries no
   metadata.
 - **Starting.** If the stream cannot start on a node, the router tries the next node, up
   to its retry limit (`--set-relay-retry-limit`), unless every node would refuse the
-  request the same way. If no node starts it, you get `UNAVAILABLE`,
-  `subscription could not be started`. A request the method's input message cannot read
-  gets `INVALID_ARGUMENT`, a method the node does not describe as server-streaming gets
-  `UNIMPLEMENTED`, and a subscription limit gets `RESOURCE_EXHAUSTED`. The request id is
-  in the `router-guid` trailer.
+  request the same way. A node that takes the stream and then ends it before its first
+  message, within 30 seconds, counts as a node the stream could not start on (see the
+  table below). A stream that does not start ends with one of these statuses, and the
+  request id is in the `router-guid` trailer:
+    - `RESOURCE_EXHAUSTED`, `subscription limit reached`: the router's subscription limit
+      is reached.
+    - `INVALID_ARGUMENT`: the method's input message does not read your request
+      (`the request message is not valid JSON for the method`, or
+      `the request message does not decode as the method's input message`), or the router
+      refuses the request as it refuses a wrong single-reply call, for example with
+      `Selected provider is not configured`.
+    - `UNIMPLEMENTED`, `the method is not a server-streaming method`: the node does not
+      describe the method as server-streaming.
+    - `UNAVAILABLE`, `subscription could not be started`: any other cause, for example no
+      node or no descriptor was available. Subscribe again.
 
 | What happens on the node's side | What your stream gets |
 | --- | --- |
 | The stream ends normally | It ends with `OK` |
-| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status, message and details, with secrets removed as on a unary call. The node's trailers do not reach you. |
+| The node ends a new stream before its first message, within 30 seconds of opening it, with any status but `OK`, `INVALID_ARGUMENT`, `ABORTED` or `CANCELLED` | The router opens the stream on the next node, up to its retry limit, as when a stream cannot start, and you stay attached: your stream goes on from that node. A write is not sent to a second node. A node that is at fault (`UNAVAILABLE`, `INTERNAL`, `DEADLINE_EXCEEDED`) is counted against it, as a failed request is. A refusal of the router's key is not, nor is the node's answer about its own data or methods (`NOT_FOUND`, `OUT_OF_RANGE`, `UNIMPLEMENTED`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`). When no attempt or node is left, your stream ends as the rows below say. A stream that stayed up longer ends or is restored as the rows below say. Routers up to v1.8.0 do not try another node. |
+| The node refuses with `INVALID_ARGUMENT`, `NOT_FOUND`, `OUT_OF_RANGE`, `ALREADY_EXISTS`, `FAILED_PRECONDITION` or `UNIMPLEMENTED` | It ends with the node's status, message and details, with secrets removed as on a unary call, and with the node's headers and trailers that pass the rule in [Metadata](#metadata), all as trailers. Routers up to v1.8.0 send none of them. |
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
 | You fall 100 messages behind | It ends with `UNAVAILABLE`, `subscription ended: the client did not keep up with its pushes` |
 | The router shuts down | It ends with `UNAVAILABLE`, `router is shutting down` |
 
+## Calls the router does not serve
+
+The router serves single-reply calls, and the server streams the chain's spec declares as
+subscriptions. It refuses every other call with `UNIMPLEMENTED`, and no node is blamed. A
+refusal ends that call only: the next call on the same connection is served. Do not retry
+a refused call: use another method.
+
+| Call | Message |
+| --- | --- |
+| A method the chain's spec switches off | `The router does not serve this method` |
+| Any call on a chain whose spec serves nothing on gRPC: the spec is switched off, or its gRPC collection is switched off and does not list the method | The same |
+| A client-streaming call (many requests, one reply) | `The router does not serve this gRPC call type: it serves single-reply calls, and the server streams the chain spec names as subscriptions` |
+| A two-way-streaming call (many requests, many replies) | The same |
+| A server-streaming call to a method the spec does not declare as a subscription | The same |
+
+The router knows a call's shape from the method's descriptor (see
+[Reflection and descriptors](#reflection-and-descriptors)). When it has none yet, it tells
+the shape by what the call does, and refuses it the same way:
+
+- When you send a second request message, the call is refused. Your first message may
+  already have been sent to one or more nodes.
+- When a node sends a second reply message, or ends its stream with no reply, the call is
+  refused. One node was asked, and it is not blamed. No other node is asked.
+- A two-way call that sends one message and then waits for a reply, without closing its
+  side, cannot be told from a single-reply call. It is sent as one.
+
+**Methods switched off on Sui and Concordium.** These stream their replies, and the router
+does not serve them yet. Their specs switch them off, so a call to one is refused at once.
+The testnet and devnet specs inherit the switch-off.
+
+| Chain | Methods |
+| --- | --- |
+| Sui | `sui.rpc.v2.LedgerService/ListCheckpoints`, `ListTransactions`, `ListEvents` |
+| Concordium | `concordium.v2.Queries/GetAccountList`, `GetAncestors`, `GetBakerList`, `GetBlockItems`, `DryRun` |
+
+## Health check
+
+The router answers the standard gRPC health service, `grpc.health.v1.Health`, itself. A load
+balancer can use it the way it uses the HTTP health check.
+
+- `Check` with the empty service name answers `SERVING` when the HTTP health check would
+  answer `200 Healthy`, and `NOT_SERVING` when it would answer `503 Unhealthy`.
+- `Check` with any other service name gets `NOT_FOUND`. `Watch` sends `SERVICE_UNKNOWN`
+  once and stays open.
+- `Watch` sends the status at once, then each change. The router checks for a change every
+  second.
+- `List` returns the empty service name with its status.
+
+```bash
+grpcurl -plaintext 127.0.0.1:3361 grpc.health.v1.Health/Check
+```
+
+```json
+{"status": "SERVING"}
+```
+
+grpcurl finds the method through reflection, and the router's reflection describes
+`grpc.health.v1.Health` from the node's descriptors. If the node cannot describe it, pass
+the service's proto file with `-proto`.
+
 ## Replies the router writes
 
-When the router speaks for itself, you get one of these statuses.
+When the router speaks for itself, you get one of these statuses. The reply names the
+router's own error in its `router-error` trailer, shown in the second column.
 
-| Status | When |
-| --- | --- |
-| `INVALID_ARGUMENT` (3), with one fixed sentence | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured.`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
-| `UNIMPLEMENTED` (12), `The router does not serve this method` | The chain's spec switches the method off |
-| `UNIMPLEMENTED` (12), `The router does not serve this gRPC call type: ...` | A call the router does not serve. See [Streaming](#streaming). |
-| `UNIMPLEMENTED` (12), `The request was not sent: no provider asked describes this method` | A JSON request, and every node the router asked says it does not describe the method. No node received it. |
-| `UNAVAILABLE` (14), `The request was not sent: no provider gave the router the definitions needed to build it` | A JSON request the router could not convert, because no node gave it the method's descriptor. No node received it. |
-| `UNAVAILABLE` (14), `no provider answered the request` | No node answered: none could be reached, or each connection broke before the node's status came back |
-| `DEADLINE_EXCEEDED` (4), message starting with `no provider answered within` | No node answered, and an attempt timed out |
-| `UNKNOWN` (2), message starting with `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast` | A `BroadcastTx`, `ExecuteTransaction` or `SendBlockItem` that no node accepted and that may have run. See [Writes](#writes). |
-| `UNKNOWN` (2), message `Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}` | Any other failure, for example a request refused before any node is called (such as a header value gRPC cannot send), another write whose outcome is unclear, or a failed cross-validation. Any router headers, for example the cross-validation ones, come as trailers. |
-| `INTERNAL` (13), `the router failed to handle the request` | The router failed while it handled the call. The details are in the router's log, under the request id. |
-| `UNAVAILABLE` (14), `unable to get method name` | The method name could not be read |
-| `UNAVAILABLE`, `INVALID_ARGUMENT`, `UNIMPLEMENTED` or `RESOURCE_EXHAUSTED` | A stream could not start, or the router gave up a stream. See [Streaming](#streaming). |
-| `CANCELED`, `DEADLINE_EXCEEDED` | You cancelled a stream, or its deadline passed |
+| Status | `router-error` | When |
+| --- | --- | --- |
+| `INVALID_ARGUMENT` (3), with one fixed sentence | `REQUEST_REFUSED` | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured.`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
+| `UNIMPLEMENTED` (12), `The router does not serve this method` | `REQUEST_REFUSED` | The chain's spec switches the method off, or serves nothing on gRPC. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
+| `UNIMPLEMENTED` (12), `The router does not serve this gRPC call type: ...` | `REQUEST_REFUSED` | A call the router does not serve. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
+| `UNIMPLEMENTED` (12), `The request was not sent: no provider asked describes this method` | `REQUEST_REFUSED` | A JSON request, and every node the router asked says it does not describe the method. No node received it. |
+| `UNAVAILABLE` (14), `The request was not sent: no provider gave the router the definitions needed to build it` | `NO_PROVIDERS`, or `PROVIDER_UNAVAILABLE` when the request ended on a pinned node the router cannot use | A JSON request the router could not convert, because no node gave it the method's descriptor. No node received it. |
+| `UNAVAILABLE` (14), `no provider answered the request` | `NO_PROVIDER_ANSWER` | No node answered: none could be reached, or each connection broke before the node's status came back. A write gets this only when no node can have received it (see [Writes](#writes)). |
+| `DEADLINE_EXCEEDED` (4), message starting with `no provider answered within` | `NO_PROVIDER_ANSWER` | No node answered a read, and an attempt timed out. A write that timed out gets `UNKNOWN` instead, with the message [Writes](#writes) gives for its method. |
+| `INVALID_ARGUMENT` (3), message `gRPC header "<name>" has a value gRPC cannot send` | `REQUEST_REFUSED` | A header the router forwards has a value gRPC cannot send (see [Metadata](#metadata)). No node is asked. Fix the header. |
+| `INVALID_ARGUMENT` (3), message naming the cross-validation header, for example `invalid cross-validation max-participants: must be a positive integer` | `REQUEST_REFUSED` | A `router-cross-validation-max-participants` or `router-cross-validation-agreement-threshold` value the router cannot use. The messages are [listed below](#refusals-the-router-answers-in-its-own-words). No node is asked. Fix the header. |
+| `UNAVAILABLE` (14), message the router's own sentence for the refusal, for example `Selected provider not available` | `PROVIDER_UNAVAILABLE`, `NO_PROVIDERS` or `NO_PROVIDER_ANSWER` | The router refused the request itself for one of the [reasons below](#refusals-the-router-answers-in-its-own-words), which also say which router error each gets. |
+| `UNAVAILABLE` (14), message `cross-validation failed: insufficient successful responses` or `cross-validation failed: successful responses did not reach a diverse quorum` | `NO_PROVIDER_ANSWER` | A cross-validated call whose answers did not settle it. `router-cross-validation-failure-reason` gives the reason. |
+| `UNKNOWN` (2), message starting with `OUTCOME_UNKNOWN: Status unknown - this transaction may have been broadcast` | `OUTCOME_UNKNOWN` | A write to Cosmos Hub's `BroadcastTx`, Sui's `ExecuteTransaction` or Concordium's `SendBlockItem` that a node may have received while none accepted it. The reply carries `router-write-outcome: unknown`. See [Writes](#writes). |
+| `UNKNOWN` (2), message starting with `transaction status unclear` | `OUTCOME_UNKNOWN` | Any other write that a node may have received while none accepted it (see [Writes](#writes)). |
+| `INTERNAL` (13), message `the router could not complete the request` | `ROUTER_FAULT` | Any other failure of a read, when no node was asked or the router failed itself. The reason is in the router's log, under the request id. |
+| `UNAVAILABLE` (14), message `the router could not complete the request` | `NO_PROVIDER_ANSWER` | Any other failure of a read, once a node was asked and none gave an answer the router passes on. |
+| `DEADLINE_EXCEEDED` (4), message `the router could not complete the request` | `NO_PROVIDER_ANSWER` | Any other failure of a read whose time ran out before an attempt came back. |
+| `INTERNAL` (13), `the router failed to handle the request` | `ROUTER_FAULT` | The router failed while it handled the call. The details are in the router's log, under the request id. |
+| `INTERNAL` (13), `unable to get method name` | `ROUTER_FAULT` | The method name could not be read |
+| `UNAVAILABLE`, `INVALID_ARGUMENT`, `UNIMPLEMENTED` or `RESOURCE_EXHAUSTED` | `REQUEST_REFUSED`, `NO_PROVIDERS` or `NO_PROVIDER_ANSWER` when a stream could not start; none when the router gave up a stream | A stream could not start, or the router gave up a stream. See [Streaming](#streaming). |
+| `CANCELED`, `DEADLINE_EXCEEDED` | None | You cancelled a stream, or its deadline passed |
 
-The `INVALID_ARGUMENT`, `UNIMPLEMENTED`, not-sent, no-answer and `INTERNAL` replies, and a
-stream that could not start, carry the request id in the `router-guid` trailer. `Error_GUID`
+Every reply in this table, except a stream the router gave up and the last row, carries
+the request id in the `router-guid` trailer and the router error in the `router-error`
+trailer. Its status also carries a `google.rpc.ErrorInfo` detail: `reason` is the router
+error, `domain` is `smartrouter`, and `metadata` holds the request id as `guid`. On a
+write, `metadata` also holds `write_outcome` and `tx_hash` when the reply carries
+`router-write-outcome` and `router-tx-hash`. A node's reply never carries `router-error`,
+so the trailer tells the router's reply from a node's with the same status. On the router's
+replies, its own headers, for example the cross-validation ones, come as trailers.
+
+A write that ends on a refusal in the router's own words, or on a failure the router could
+not complete, gets `UNAVAILABLE` only when the reply says no copy of it was sent
+(`router-write-outcome: not_sent`). Its `router-error` is then `PROVIDER_UNAVAILABLE`,
+`NO_PROVIDERS` or `NO_PROVIDER_ANSWER`. Otherwise the write may have run, and it gets
+`UNKNOWN` and `OUTCOME_UNKNOWN`, with the same message.
+
+Up to v1.8.0, no reply carries `router-error` or the `ErrorInfo` detail, and
+`unable to get method name` is `UNAVAILABLE`. A header value gRPC cannot send, a
+cross-validation header the router cannot use, a refusal in the router's own words, a
+cross-validated call that did not settle, another write whose outcome is unclear, and any
+other failure get `UNKNOWN` with the message
+`Failed to SendRelay ErrMsg: {"Error_GUID":"<guid>","Error":"<reason>"}`. `Error_GUID`
 matches the `Router-Guid` header.
 
 A node's error reaches you as the node sent it: the same status code, message and status
 details, for example a `google.rpc.BadRequest` that names the field that is wrong, with
-the node's trailers that pass the rule in [Metadata](#metadata). On a stream, the node's
-trailers do not reach you (see [Streaming](#streaming)). When every node answers with an
+the node's trailers that pass the rule in [Metadata](#metadata). A stream the node ends
+with such an error brings its headers and trailers the same way, as trailers (see
+[Streaming](#streaming)); routers up to v1.8.0 send none of them on a stream. When every
+node answers with an
 error, you get one node's status, message and details, never a mix. A write is the
 exception: when no node accepted it and one reply means it may have run, you get the
 router's `UNKNOWN` reply, not a node's status (see [Writes](#writes)).
@@ -319,6 +458,49 @@ On `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED`, which are us
 the router's own account at the node, it also masks the account the details name, such as a
 project number, a consumer id or an account email. A detail the router cannot read
 passes as the node sent it when it holds no secret, and is left out when it does.
+
+### Refusals the router answers in its own words
+
+These messages name the refusal and nothing else: no node's name and no address. A url or
+IP address in one is written `[address]`.
+
+| Message | When |
+| --- | --- |
+| `No pairings available.` | No node can take the request. |
+| `No Providers For Addon` | The method needs an add-on that no node serves. |
+| `Selected provider not available` | `router-select-provider`, or with `--shared-state` a sticky session's binding, names a node the router cannot use for the request: a blocked node, or one that does not serve the request. Up to v1.8.5, also a backup. |
+| `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case, and is spelled like neither. |
+| `Selected provider cannot be retried` | The pinned node is busy, or the request's own `router-providers-block` names it. |
+| `Sticky session provider cannot be retried` | The sticky session's node already failed this request, or the request's own `router-providers-block` names it. |
+| `Sticky session provider cannot take this request; a sticky request is not served by another provider` | The sticky session's node is busy. |
+| `pinned provider is too far behind the chain tip; a pinned request is not served by another provider` | The pinned node is too far behind the chain tip for the request. |
+| `requested cross-validation maxParticipants exceeds available candidate endpoints` | Cross-validation asks for more participants than there are nodes for the request. |
+| `cross-validation minGroups exceeds available distinct candidate provider groups` | Cross-validation asks for more groups than the nodes for the request span. |
+| `per-group cross-validation requires maxParticipants >= minGroups * agreementThreshold` | A per-group policy whose participants cannot hold the agreement threshold in each group. |
+| `per-group cross-validation: too few candidate groups have enough providers to each reach the agreement threshold` | Too few groups have enough nodes to reach the agreement threshold on their own. |
+| `insufficient sessions for cross-validation consensus` | Fewer nodes could take the call than the agreement threshold. |
+| `insufficient sessions for cross-validation consensus after consistency filter` | The same, once the nodes behind the chain tip are skipped. |
+| `insufficient provider groups for cross-validation after consistency filter (insufficient-groups)` | Too few groups are left once the nodes behind the chain tip are skipped. |
+| `all endpoints failed consistency pre-validation` | Every node picked for a cross-validated call is behind the chain tip. |
+
+On a read, each of these is `UNAVAILABLE`. Its `router-error` is `PROVIDER_UNAVAILABLE` for
+the six about a pinned or sticky node, and `NO_PROVIDERS` for the others.
+`No pairings available.` and `No Providers For Addon` get `NO_PROVIDER_ANSWER` instead when
+a node had already been asked. A write gets `UNAVAILABLE` only when no copy of it was sent
+(see [Replies the router writes](#replies-the-router-writes)).
+
+The cross-validation refusals also carry `router-cross-validation-status: failed` and
+`router-cross-validation-failure-reason` (`insufficient-capacity` or `insufficient-groups`)
+as trailers.
+
+A cross-validation header the router cannot use gets `INVALID_ARGUMENT` with one of these
+messages:
+
+- `invalid cross-validation max-participants: must be a positive integer`
+- `cross-validation max-participants header is required when using cross-validation`
+- `invalid cross-validation agreement-threshold: must be a positive integer`
+- `cross-validation agreement-threshold header is required when using cross-validation`
+- `cross-validation agreement-threshold cannot be greater than max-participants`
 
 ## Example requests and replies
 
@@ -388,6 +570,27 @@ ERROR:
       }
 ```
 
+**A method the router does not serve.** On Sui, `ListCheckpoints` is switched off, so the
+router refuses it before any node is asked.
+
+```bash
+grpcurl -plaintext -d '{}' 127.0.0.1:3361 sui.rpc.v2.LedgerService/ListCheckpoints
+```
+
+```text
+ERROR:
+  Code: Unimplemented
+  Message: The router does not serve this method
+```
+
+**No node answered a read.** Every node was unreachable, or its connection broke during the call.
+
+```text
+ERROR:
+  Code: Unavailable
+  Message: no provider answered the request
+```
+
 **A request the router refuses.** The request names a node that the router does not
 have. The router refuses it with `INVALID_ARGUMENT` and one fixed sentence, and no node is
 asked.
@@ -401,4 +604,22 @@ grpcurl -plaintext -H 'router-select-provider: no-such-node' \
 ERROR:
   Code: InvalidArgument
   Message: Selected provider is not configured.
+```
+
+**A pin on a node the router cannot use.** The refusal arrives as `UNAVAILABLE`, with the
+router's sentence for it. The `router-error` trailer and the `ErrorInfo` detail name
+`PROVIDER_UNAVAILABLE`, and the request id is in the `router-guid` trailer.
+
+```text
+ERROR:
+  Code: Unavailable
+  Message: Selected provider not available
+```
+
+**A cross-validation header the router cannot use.**
+
+```text
+ERROR:
+  Code: InvalidArgument
+  Message: invalid cross-validation max-participants: must be a positive integer
 ```

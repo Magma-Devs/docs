@@ -37,8 +37,19 @@ A URI-style `GET` such as `/block?height=5` goes to the node as that `GET`, with
 path and query and no body.
 
 - Your path goes under the node URL's own path, and your query after the node URL's own
-  query. A query parameter that the node URL already sets is left out of yours. The rest
-  of your query goes as you sent it.
+  query. A query parameter that the node URL or its `auth-query` sets is left out of
+  yours, and so is one whose name starts with such a name followed by `[` or `.` (see
+  [API key in a query parameter](../configuration/authentication.md#api-key-in-a-query-parameter)).
+  The rest of your query goes as you sent it.
+- The path starts at the first character after the leading slashes, however many you
+  send: `//x/block` is the path `x/block`. A plain `.` or `..` segment is resolved, so
+  `x/../block` and `//../block` are `block`, and the node gets the resolved path under the
+  node URL's own path.
+- A path with a backslash, or with a segment that is `.` or `..` only once it is cut at
+  its first `;` or NUL, or only once it is decoded one more time (such as `%252e`, or
+  `%252e%252e;%25`, where a `%` that starts no escape stays as it is), cannot be read.
+  The router answers it with `400` and `The request path cannot be read.` without calling
+  a node.
 - The router reads the path as the method, to route and cache the request.
 - The router does not check the values. The node judges them.
 - The node's reply reaches you as the node sent it. CometBFT answers a URI request with
@@ -58,7 +69,7 @@ JSON-RPC page); this table lists the ones a Tendermint RPC client meets most.
 | Request | Status | Sentence |
 | --- | --- | --- |
 | The body is not valid JSON, or a `POST` with an empty body | `400` | Code `-32700`: `Parse error: the request body is not valid JSON.` |
-| JSON that is not a request object or a batch of them, an empty batch, or a request with no `method` | `400` | `The request body is not a JSON-RPC request object or a batch of them.`, `The batch is empty.` or `Every request must name a method.` |
+| JSON that is not a request object or a batch of them, an empty batch, or a request with no `method` (or a batch in which no request has one) | `400` | `The request body is not a JSON-RPC request object or a batch of them.`, `The batch is empty.` or `Every request must name a method.` |
 | A batch whose requests need different add-ons | `400` | `The batch holds requests that need different add-ons: send them in separate requests.` |
 | A batch larger than `--max-batch-request-size` (default: no limit) | `400` | `The batch holds more requests than the <limit> the router accepts in one batch: split it.` |
 | A `GET` of `/`, with or without a query | `400` | `Every request must name a method.` |
@@ -66,6 +77,7 @@ JSON-RPC page); this table lists the ones a Tendermint RPC client meets most.
 | A method the spec disables, or one that only a disabled API collection lists, its own or an imported one | `400` | `This API is disabled on this router.` |
 | [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node this router does not have | `400` | `Selected provider is not configured.` |
 | A body over the router's size limit, or a header block over its read buffer | `400` | `The request body is larger than the <limit> bytes the router accepts.` or `The request headers are larger than the router accepts.` |
+| A body in a `Content-Encoding` the router does not read, or one that does not decode | `415` or `400` | As on [JSON-RPC](jsonrpc.md#requests-the-router-answers-itself) |
 | `GET` or `HEAD` on `/ws` or `/websocket` without an upgrade | `426`, `Upgrade: websocket` | `This path serves only WebSocket upgrades: an HTTP GET with Upgrade: websocket.` |
 | Any method but `GET`, `HEAD`, `POST` and `OPTIONS` | `405`, `Allow: GET, HEAD, POST` | `This endpoint does not serve HTTP <method>.` |
 
@@ -142,6 +154,12 @@ then the general JSON-RPC rules.
   the table under [How the router reads a JSON-RPC reply](jsonrpc.md#how-the-router-reads-a-json-rpc-reply),
   with what each one means for retries and for the node.
 
+On a read, a reply whose `error` object counts against the node is counted only once another
+node answers the same request, as on [JSON-RPC](jsonrpc.md#how-the-router-reads-a-json-rpc-reply).
+A read whose every error is such a reply can make one more attempt past the retry limit, its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). Up to v1.8.0
+such a reply was counted at once, and the read stopped at the limit.
+
 **When every node fails**, you get one node's own reply, picked by kind rather than by
 arrival: an error about your request first, then a node that cannot serve it, then a
 node fault, then a rate limit, then a node that refuses the router (`401`, `402`, `403`).
@@ -195,9 +213,14 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
 `unsubscribe_all`. A subscription is identified by its `query`.
 
 - **Shared.** Clients that subscribe with the same query share one subscription on the
-  node. The first client gets the node's reply to `subscribe`, with its own `id`. A
-  client that joins later gets `{"jsonrpc":"2.0","id":<your id>,"result":<the node's
-  first result>}`. Events arrive as the node sent them, with your subscribe `id`.
+  node. When the router would place a new one on another node first, for example because
+  this node left rotation, it opens one there, and later clients share that one once it is
+  up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. The first client gets the node's reply to
+  `subscribe`, with its own `id`. A client that joins later gets
+  `{"jsonrpc":"2.0","id":<your id>,"result":<the node's first result>}`. Events arrive as
+  the node sent them, with your subscribe `id`.
 - **`unsubscribe`** takes the same `query` you subscribed with. A query that is not
   yours gets `-32603` `Internal error`, data `subscription not found`. If you are the
   last client on it, the router tells the node and returns the node's reply. Otherwise
@@ -212,7 +235,16 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
   ends your other subscriptions on it: reconnect and subscribe again. An error the node
   sends on the subscription ends only that subscription, with no restore and no message,
   and the WebSocket stays open.
-- **Over HTTP**, `subscribe` is not refused. It goes to one node like any read.
+- **Over HTTP**, `subscribe`, `unsubscribe` and `unsubscribe_all` are refused, and no node
+  is called. That applies to a `POST`, alone or inside a batch, and to a `GET` such as
+  `/subscribe?query=…`. The reply is `400`, the router's code `-32090`, and
+  `REQUEST_REFUSED` in `error.data.router_error`, with the `guid` in `error.data` and in
+  `Router-Guid`. A `POST` keeps your `id`, and a `GET`, which has none, gets `id: -1`. A
+  batch is refused whole, with one error object under `id: null`, and nothing in it is
+  sent. When it also holds a write, the object carries `error.data.write_outcome:
+  "not_sent"`, and `Router-Write-Outcome` gives one value per request, `not_sent` for each
+  write and `-` for anything else. Subscribe over the WebSocket instead. Up to v1.8.0,
+  `subscribe` over HTTP went to one node like any read.
 - **Limits** are the same as on [JSON-RPC](jsonrpc.md#subscriptions): 10 subscribes and
   20 unsubscribes per minute per connection, and a client that falls 100 events behind is
   dropped with close code `1013`.
@@ -226,10 +258,10 @@ sentences are JSON-RPC's: see
 
 | Case | Status | Body |
 | --- | --- | --- |
-| A request refused before any node is called | `400`, `405` or `426` | See [Requests the router answers itself](#requests-the-router-answers-itself) |
+| A request refused before any node is called | `400`, `405`, `415` or `426` | See [Requests the router answers itself](#requests-the-router-answers-itself) |
 | No node answered a read | `502`, or `504` for a timeout | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32093,"message":"No provider answered this request.","data":{"router_error":"NO_PROVIDER_ANSWER","guid":"<guid>"}}}`. On a timeout the message is `No provider answered this request within <timeout>.` |
 | No node can serve a read | `503` | `-32092` `NO_PROVIDERS`, `No provider can serve this request.` |
-| The pinned node cannot be asked, or the request's [`router-providers-block`](../api/directives.md#steer-node-selection) excludes every node, on a read | `500` | `-32091` `PROVIDER_UNAVAILABLE` |
+| The node [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names cannot be asked (`The selected provider cannot be asked.`), or the request's [`router-providers-block`](../api/directives.md#steer-node-selection) excludes every node, on a read | `500` | `-32091` `PROVIDER_UNAVAILABLE` |
 | The router failed in a way it did not expect | `500` | `-32094` `ROUTER_FAULT`, `The router could not complete this request.` |
 | A write that no node accepted and that may have run | `200` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32096,"message":"Status unknown - this transaction may have been broadcast. Look up this transaction by the hash of your signed bytes before signing anything new.","data":{"guid":"<guid>","router_error":"OUTCOME_UNKNOWN","write_outcome":"unknown"}}}`, with `Router-Write-Outcome: unknown`. On a `GET` the `id` is `-1`. |
 | A write of which no copy left the router | `200` | The same shape with `-32093` `NO_PROVIDER_ANSWER` (or `-32092`, `-32091`), `write_outcome` `not_sent`, and `Router-Write-Outcome: not_sent`. A `router-providers-block` that excludes every node is `-32091`. |

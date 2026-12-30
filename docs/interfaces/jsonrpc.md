@@ -43,7 +43,7 @@ request keeps your `id`. A batch, a body that is not JSON and a request with no 
 | The body is not valid JSON | `400` | Code `-32700` (`router_error` still `REQUEST_REFUSED`): `Parse error: the request body is not valid JSON.` |
 | JSON that is not a request object or a batch of them, such as a number, a string or an array of numbers | `400` | `The request body is not a JSON-RPC request object or a batch of them.` |
 | An empty batch, `[]` | `400` | `The batch is empty.` |
-| A request with no `method`, or a batch with such a member (a `null` member included) | `400` | `Every request must name a method.` |
+| A request with no `method`, or a batch in which no request has one | `400` | `Every request must name a method.` In a batch where another request has a `method`, the one without goes to the node as you wrote it. |
 | A batch larger than `--max-batch-request-size` (default: no limit) | `400` | `The batch holds more requests than the <limit> the router accepts in one batch: split it.` |
 | A batch whose requests need different add-ons | `400` | `The batch holds requests that need different add-ons: send them in separate requests.` |
 | XRP Ledger: `submit` or `submit_multisigned` inside a batch | `400` | `This chain does not accept that request inside a batch: send it as a single request.` |
@@ -51,11 +51,15 @@ request keeps your `id`. A batch, a body that is not JSON and a request with no 
 | A method the spec does not list, sent on none of the paths of a spec that serves several internal paths and no root, such as Avalanche | `400` | `This path is not served: send the request to one of <paths>.` A spec with one internal path and no root, such as Avalanche's P-chain, sends the request to that path instead. |
 | A chain whose spec serves no API set, for example a disabled spec | `400` | `This router serves no JSON-RPC request for this chain.` |
 | [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node this router does not have | `400` | `Selected provider is not configured.` |
-| Only one of the two cross-validation headers, or a value the router cannot use | `400` | `The cross-validation headers cannot be used: …`, naming the rule |
+| Only one of the two cross-validation headers, or a value the router cannot use | `400` | `The cross-validation headers cannot be used: …`, or `The router-cross-validation-groups header cannot be used: …`, naming the rule |
+| Cross-validation headers that ask for more nodes or groups than the router has for the request | `400` | `The cross-validation headers ask for more providers or provider groups than can serve this request: …`, naming what to lower |
 | A body over the router's size limit, or a header block over its read buffer | `400` | `The request body is larger than the <limit> bytes the router accepts.` or `The request headers are larger than the router accepts.` |
+| A body in more than one `Content-Encoding`, or in one other than `gzip`, `deflate` or `br` | `415`, with `Accept-Encoding: gzip, deflate, br` | `The router reads a request body sent in one Content-Encoding: gzip, deflate or br.` |
+| A body that does not decode as its `Content-Encoding` says | `400` | `The request body could not be decoded as its Content-Encoding says.` |
+| A subscription method over HTTP, or a batch that holds one | `400` | See [Subscriptions](#subscriptions). |
 | `GET` or `HEAD` without a WebSocket upgrade | `405`, `Allow: POST` | `This endpoint does not serve HTTP GET without a WebSocket upgrade: send JSON-RPC requests with HTTP POST.` On `/ws` and `/websocket`: `This path serves only WebSocket upgrades: an HTTP GET with Upgrade: websocket.` |
 | Any other method but `POST` and `OPTIONS` | `405`, `Allow: POST` | `This endpoint does not serve HTTP <method>.` On `/favicon.ico`, any method but `GET` and `HEAD` gets this with `Allow: GET, HEAD`. |
-| A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, that no write in it needs | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
+| A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, unless every write in it needs that add-on too | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
 
 When the router can read that a refused request is a write, or a batch that holds one, the
 reply also says it was not sent: `error.data.write_outcome` is `not_sent`, with
@@ -79,6 +83,21 @@ one value for each request, in your order: `not_sent` for a write and `-` for a 
   asks one more node, and you get the null only when that node answers null too. That
   null is never cached. A tag such as `latest`, a batch, a write and a subscription get
   the null at once.
+- A node error that says the record you asked for does not exist gets the same treatment on
+  a single read. These errors are Solana's `-32009` (the slot was skipped, or is missing
+  from long-term storage), and on Bitcoin-family chains bitcoind's `-5` `No such mempool or
+  blockchain transaction`, `Transaction not in mempool`, `Block not found` and `Block hash
+  not found`. The router asks one more node. If that node also says not found, you get the
+  not-found reply as the node sent it, with `router-identified-node-error: true`, whether
+  its status was `200` or a `5xx`. If that node has the record, you get its answer. When
+  batch retries are on (`--disable-batch-request-retry=false`), a batch where every element
+  is such an error is also asked of one more node. Other errors about data a node does not
+  hold go to further nodes up to the retry limit, because another node may hold the data:
+  Solana's `-32007`, NEAR's `UNKNOWN_BLOCK` and `UNKNOWN_CHUNK`, Starknet's `24` and `29`,
+  bitcoind's other `-5` errors, and the `block not found` rows in the table below. Up to
+  v1.8.0, Solana's `-32009` from the first node was your answer, unless its status was a
+  `5xx`. That one, and with batch retries on a batch of bitcoind's not-founds, went on to
+  further nodes up to the retry limit.
 - A reply with neither `result` nor `error`, an empty body, or a body that is not a JSON
   object is a broken reply, and the router asks another node.
 - The router reads the HTTP status too. A `5xx` is never an answer, even when its body
@@ -95,6 +114,13 @@ is read, while `-32000` and codes the table does not name are read by their mess
 *Counts against the node* means the reply is evidence that the node is broken: the node
 is marked unhealthy and its consecutive-failure count goes up (see
 [`--bench-after`](../reference/cli.md)).
+On a read, a reply whose `error` object counts against the node is counted only once another
+node answers the same request, and not at all when no node does. A read whose every error is
+such a reply can make one more attempt past the retry limit, its
+[deciding attempt](../configuration/failover/backup.md#the-deciding-attempt). A `502`, `504`,
+`522` or `524`, or a `5xx` that no row names, is counted at once, whatever the body, and
+leads to no deciding attempt. Up to v1.8.0 a reply whose `error` object counts against the
+node was counted at once, and the read stopped at the limit.
 
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
@@ -177,9 +203,10 @@ node answered, or for a write (see [Writes](#writes)).
   element makes the reply an answer, a node whose reads succeeded can answer you even if
   its write failed. Check the result of every element.
 - A batch that holds a write and a request that needs an add-on, such as
-  `debug_traceTransaction`, that no write in it needs is refused, and nothing is sent.
-  You get a `200` with `Router-Write-Outcome: not_sent` and `-32090` (`REQUEST_REFUSED`)
-  for each request in it that has an `id`. Send the write in its own request.
+  `debug_traceTransaction`, is refused unless every write in it needs that add-on too,
+  and nothing is sent. You get a `200` with `Router-Write-Outcome: not_sent` and `-32090`
+  (`REQUEST_REFUSED`) for each request in it that has an `id`. Send each write in its own
+  request. Routers up to v1.8.0 send such a batch when a write in it needs that add-on.
 
 ## Writes
 
@@ -190,6 +217,12 @@ interface (see [Writes on every interface](index.md#writes-on-every-interface)).
 
 - The first node that accepts the write answers you. The router keeps delivering it to
   the other nodes for up to 5 seconds after that.
+- An EVM transaction send (`eth_sendRawTransaction` or a variant, sent alone) is accepted
+  when a node serves it or answers `already known` inside HTTP 200, whatever the other
+  nodes answered. You get the serving node's answer, or else the first `already known`
+  answer, with `Router-Write-Outcome: accepted` and, when the router has the hash,
+  `Router-Tx-Hash`. See
+  [A write a node holds is accepted](../configuration/failover/backup.md#a-write-a-node-holds-is-accepted).
 - Each node gets the write once. It is never sent again, even when every node answered
   with a rate limit.
 - A node error that arrives after another node accepted the write does not count against
@@ -237,9 +270,13 @@ served like a `POST`.
   subscribe fails with `WebSocket subscriptions not available: no ws:// or wss://
   endpoints configured for chain <id>`.
 - **Shared.** Clients that subscribe with the same method and the same params share one
-  subscription on the node. Each client gets its own subscription id, and every
-  notification it receives carries that id. Repeating the same subscribe on the same
-  connection returns the id you already have.
+  subscription on the node. When the router would place a new one on another node first,
+  for example because this node left rotation, it opens one there, and later clients share
+  that one once it is up: see
+  [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions).
+  Up to v1.8.0, they all share the first one. Each client gets its own subscription id,
+  and every notification it receives carries that id. Repeating the same subscribe on the
+  same connection returns the id you already have.
 - **Unsubscribe.** Send the chain's unsubscribe method with your id. You can remove only
   your own subscription. The node is told only when the last client leaves. Closing the
   WebSocket ends all your subscriptions.
@@ -250,8 +287,16 @@ served like a `POST`.
   `1013` (`upstream subscription lost`), so you can reconnect and subscribe again. An
   error the node sends on the subscription also ends it, with no restore, and the
   WebSocket stays open.
-- **Over HTTP**, a subscribe method is not refused. It goes to one node like a read, and
-  the node's reply reaches you as is, without a retry.
+- **Over HTTP**, a subscribe or unsubscribe method is refused, and no node is called. That
+  includes a batch that holds one. The reply is `400`, the router's code `-32090`, and
+  `REQUEST_REFUSED` in `error.data.router_error`. The `guid` is in `error.data` and in
+  `Router-Guid`. A single request keeps your `id` and gets `Subscriptions are served over
+  WebSocket only: open a WebSocket connection to subscribe or unsubscribe.` A batch is
+  refused whole: nothing in it is sent, and you get one error object, not an array, under
+  `id: null`. When the batch also holds a write, the object carries
+  `error.data.write_outcome: "not_sent"`, and `Router-Write-Outcome` lists one value per
+  request in the batch's order: `not_sent` for each write and `-` for anything else. Up to
+  v1.8.0 the request went to one node like a read, and that node's reply reached you.
 
 | Limit | Default | When it is reached |
 | --- | --- | --- |
@@ -281,8 +326,8 @@ body is a JSON-RPC error object with the router's own code:
 
 | Code | `router_error` | Status | When |
 | --- | --- | --- | --- |
-| `-32090` | `REQUEST_REFUSED` | `400` or `405` | The router refused the request before calling a node. See [Requests the router answers itself](#requests-the-router-answers-itself). |
-| `-32091` | `PROVIDER_UNAVAILABLE` | `500` | The pinned node cannot be asked (`The selected provider cannot be asked.`), or the request's [`router-providers-block`](../api/directives.md#steer-node-selection) excludes every node it could go to (`No provider this request could be sent to can be asked.`). |
+| `-32090` | `REQUEST_REFUSED` | `400`, `405` or `415` | The router refused the request before calling a node. See [Requests the router answers itself](#requests-the-router-answers-itself). |
+| `-32091` | `PROVIDER_UNAVAILABLE` | `500` | The node [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names cannot be asked: it is blocked or busy, or does not serve the request (`The selected provider cannot be asked.`). Also when the request's [`router-providers-block`](../api/directives.md#steer-node-selection) excludes every node it could go to (`No provider this request could be sent to can be asked.`). |
 | `-32092` | `NO_PROVIDERS` | `503` | No node can serve the request: none is left in the pool, every node is switched off or too far behind, or no node declares the add-on it needs (`No provider can serve this request.`). Also when too few nodes can serve it to [cross-validate](../configuration/failover/cross-validation.md) it. |
 | `-32093` | `NO_PROVIDER_ANSWER` | `502` | Every node asked refused or dropped the connection, or no node gave an answer the router could pass back (`No provider answered this request.`). Also when the nodes ran out after one was asked. |
 | `-32093` | `NO_PROVIDER_ANSWER` | `504` | No node answered in time (`No provider answered this request within <timeout>.`). |

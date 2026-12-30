@@ -39,7 +39,7 @@ above lists them. On every interface:
   limited.
 - When no node accepted the write and one of them may have run it, the router tells you
   so instead of returning a node error. Each interface page shows that reply. On
-  JSON-RPC, Tendermint RPC, gRPC and GraphQL, the reply also carries the
+  JSON-RPC, Tendermint RPC, gRPC, GraphQL and REST, the reply also carries the
   [`Router-Write-Outcome`](../api/directives.md#response-headers) header.
 
 What counts as "accepted" depends on the interface. A reply in which the node refused the

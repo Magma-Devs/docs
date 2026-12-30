@@ -25,13 +25,15 @@ The [Helm chart](../../deployment/kubernetes.md#the-helm-chart) sets the floor t
 
 ## What happens when the window passes
 
-The window starts the next attempt. It does not end the current one. An attempt ends only when the request ends: a node answers, the [retry policy](retry.md) stops, or the overall budget runs out.
+The window starts the next attempt. It does not end the current one. An attempt ends only when the request ends: a node answers, the [retry policy](retry.md) stops, or the overall budget runs out. A read's [deciding attempt](backup.md#the-deciding-attempt) is the exception: if it has not answered one window after it went out, the read answers the caller without it, and the attempt runs on to its own budget.
 
 A method that is slower than its window still succeeds, as long as it answers within the overall budget. Until September 2026, the window also cancelled the attempt. A method slower than the window could then fail on every node, even with most of the budget unused. That no longer happens.
 
 A node that has still not answered when the overall budget runs out counts as unresponsive and loses score. A node that was cancelled because another node answered first is not penalized.
 
-If a write (for example `eth_sendRawTransaction`) ends before any node answers, the reply says the transaction's status is unknown, not that it failed. On JSON-RPC and Tendermint RPC it is HTTP 200 with the router's error `-32096` and `Router-Write-Outcome: unknown`; on REST it is HTTP 500 (`transaction status unclear`). The write may already have been broadcast, so check on-chain before you resubmit it. See [what the caller gets](backup.md#what-the-caller-gets-when-neither-tier-can-serve).
+A write works differently, because it goes to every selected node at once and is never sent again. Each node's copy of a write has a budget of its own: the write's window, at least `60s`, and never more than the overall budget. On a gRPC node, the copy's `grpc-timeout` is that budget. A copy still unanswered when its budget runs out ends there, and its node counts as unresponsive and loses score, as above. The write is reported as unknown, never as refused, because that node may have received it. A node that accepts a write within its copy's budget still wins. One that would accept later is reported as unknown. A chain whose writes need longer than `60s` gets the extra time from its window, which comes from the method's timeout in the chain's spec. Up to v1.8.0, every copy of a write ran until the overall budget ran out, which is `180s` for a write by default.
+
+If a write (for example `eth_sendRawTransaction`) ends before any node answers, the reply says the transaction's status is unknown, not that it failed. On JSON-RPC and Tendermint RPC it is HTTP 200 with the router's error `-32096` and `Router-Write-Outcome: unknown`; on REST it is HTTP 500 with the router's error `OUTCOME_UNKNOWN` and `Router-Write-Outcome: unknown` (routers up to v1.8.0 answered `transaction status unclear`). Either way the reply carries `Router-Tx-Hash` when the router knows the transaction's hash. The write may already have been broadcast, so check on-chain before you resubmit it. See [what the caller gets](backup.md#what-the-caller-gets-when-neither-tier-can-serve) and [On REST](backup.md#on-rest).
 
 ## The header override
 
