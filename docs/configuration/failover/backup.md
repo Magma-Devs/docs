@@ -264,7 +264,7 @@ A [sticky session](../sticky-sessions.md) binds a session to a **primary**. Back
 - When no primary is left, sticky requests are served by the backups **without** a binding. Two calls in the same session can land on different backups.
 - After the primaries recover, the next sticky request is bound to a primary again. With `--shared-state` it is the same one as before, if that primary is back before the binding expires. Otherwise it may be a different one.
 
-Up to v1.8.7, a binding shared with `--shared-state` is kept even when its primary is removed or down: requests in that session fail with `Selected provider not available` until the binding expires, about two epochs after it was made. The same happens while the [cache sidecar](../../deployment/cache/index.md) is on v1.8.7 or earlier.
+Up to v1.8.7, a binding shared with `--shared-state` is kept even when its primary is removed or down: requests in that session fail with `PROVIDER_UNAVAILABLE` (the log line, and a gRPC client, say `Selected provider not available`) until the binding expires, about two epochs after it was made. The same happens while the [cache sidecar](../../deployment/cache/index.md) is on v1.8.7 or earlier.
 
 ### WebSocket and gRPC subscriptions
 
