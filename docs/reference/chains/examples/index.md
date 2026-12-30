@@ -5,7 +5,7 @@ description: "Ready-to-run example configurations for popular chains."
 
 # Examples
 
-Every chain bundled in the repo's [`specs/`](https://github.com/Magma-Devs/smart-router/tree/main/specs) has a **ready-to-run example config** under [`config/smartrouter_examples/`](https://github.com/Magma-Devs/smart-router/tree/main/config/smartrouter_examples). Copy one to get started, then replace its upstreams with your own when you are ready.
+Several chains bundled in the repo's [`specs/`](https://github.com/Magma-Devs/smart-router/tree/main/specs) have a **ready-to-run example config** under [`config/smartrouter_examples/`](https://github.com/Magma-Devs/smart-router/tree/main/config/smartrouter_examples). Copy one to get started, then replace its upstreams with your own when you are ready.
 
 Each example points at public RPC vendors ([PublicNode](https://publicnode.com) and each chain's official/community endpoints), so it runs with **no API key**.
 
@@ -29,7 +29,7 @@ SR_CONFIG=config/smartrouter_examples/smartrouter_multichain.yml \
   docker compose -f docker/docker-compose.yml up --build
 ```
 
-The repo also has cached variants (`smartrouter_eth_cached.yml`, `smartrouter_multichain_cached.yml`). They have the same shape, plus the cache sidecar.
+The repo also has cached variants (`smartrouter_eth_cached.yml`, `smartrouter_multichain_cached.yml`). They add the cache sidecar. `smartrouter_eth_cached.yml` keeps the Ethereum example's shape. `smartrouter_multichain_cached.yml` serves only Ethereum on `3360`, Solana on `3361` and Cosmos Hub REST on `3362`.
 
 ## Run any example
 
@@ -52,8 +52,12 @@ For another chain, change the filename to that chain's config. Then send a reque
 
 !!! tip "Most examples are HTTP-only"
     The Solana, Bitcoin, Hyperliquid (jsonrpc) and Aptos (rest) examples have no
-    websocket leg, so add `--skip-websocket-verification` when you run them. Only
-    the Ethereum example pairs each https url with a wss one, because the ETH1
-    spec needs websocket for subscriptions. It runs without the extra flag.
+    websocket leg. Each upstream serves everything over http but subscriptions, with
+    or without `--skip-websocket-verification`. On Solana, whose spec has
+    subscriptions, each one publishes the websocket's
+    [`missing-url`](../../metrics.md#the-websocket-as-its-own-part). The Ethereum
+    example pairs each https url with a wss one, so every upstream in it serves
+    subscriptions. In the Cosmos Hub example, only the PublicNode Tendermint RPC
+    upstream has a wss url, so the Polkachu one publishes `missing-url`.
 
-See [Run Smart Router](../../../deployment/index.md) for the cache and dashboard overlays, and [The config file](../../../configuration/config-file.md) for the config format.
+See [Run Smart Router](../../../deployment/index.md) for the cache overlays and the separate dashboard stack, and [The config file](../../../configuration/config-file.md) for the config format.

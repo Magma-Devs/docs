@@ -13,13 +13,25 @@ router uses it for logging, metrics, and retry decisions. Each code has a name, 
 and a **retryable** flag. The failover state machine reads this flag to decide whether
 to rotate to another node.
 
-!!! info "These codes are internal - clients never see them"
-    Smart Router is a transparent hop. Your client always receives the **original**
-    error from the upstream node, unchanged: the same JSON-RPC / HTTP / gRPC error you
-    would get from the node directly. Router error codes appear only in the router's
-    **logs** and in the [`smartrouter_errors_total`](metrics.md#classified-errors-smartrouter_errors_)
-    metric. Use this page to read those logs and metrics, not to handle codes on the
-    wire.
+!!! info "A node's error reaches your client unchanged"
+    Smart Router is a transparent hop. When a node answers with an error, your client
+    receives that **original** error: the same JSON-RPC / HTTP / gRPC error you would get
+    from the node directly. The router only removes secrets, such as an API key, from it.
+    On gRPC that is the status code, the message and the status details, and on
+    `PERMISSION_DENIED`, `UNAUTHENTICATED` and `RESOURCE_EXHAUSTED` the router also masks
+    its own account in the details. Router error
+    codes appear in the router's **logs** and in the
+    [`smartrouter_errors_total`](metrics.md#classified-errors-smartrouter_errors_)
+    metric. Use this page to read those logs and metrics. The router writes a reply
+    itself only in a few cases: a request it refuses, a write whose outcome is unknown,
+    and a request no node answered. On JSON-RPC and Tendermint RPC, over `POST` or
+    WebSocket, the reply to a read no node answered carries the code as `router_error_code` and
+    `router_error_name`. These pages list the replies the router writes:
+    [JSON-RPC](../interfaces/jsonrpc.md#replies-the-router-writes),
+    [REST](../interfaces/rest.md#replies-the-router-writes),
+    [gRPC](../interfaces/grpc.md#replies-the-router-writes),
+    [Tendermint RPC](../interfaces/tendermintrpc.md#replies-the-router-writes),
+    [GraphQL](../interfaces/graphql.md#replies-the-router-writes).
 
 The codes, with their names and retryable flags, live in
 [`protocol/common/error_codes.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go).
@@ -30,7 +42,7 @@ The rules that map a node's reply to a code live in
 
 | Layer | Range | Category | Means | Typical retryable? |
 | --- | --- | --- | --- | --- |
-| [`PROTOCOL_*`](#layer-a-protocol-errors-protocol_-10001999) | 1000s | Internal | The router's own internals: connection, session, consistency. | Mostly **yes** |
+| [`PROTOCOL_*`](#layer-a-protocol-errors-protocol_-10001999) | 1000s | Internal | The router's own internals: connection, session, consistency. | Mixed: transport and consistency errors can retry; no-provider, canceled, rate-limit, batch-size, session/CU and subscription errors are terminal |
 | [`NODE_*`](#layer-b-node-errors-node_-20002999) | 2000s | External | The node responded with an error (5xx, rate-limit, syncing, method-not-found). | Mixed |
 | [`CHAIN_*`](#layer-c-blockchain-errors-chain_-30003999) | 3000s | External | The chain's execution/state layer (revert, nonce, block-not-found). | Mixed |
 | [`USER_*`](#layer-d-user-errors-user_-40004999) | 4000s | External | The client sent a bad request (malformed JSON, invalid params). | **No** |
@@ -80,6 +92,11 @@ account:
 1. **Tier 2 - chain-specific** matchers run first. They exist only where a chain's
    error has *different* retryability from the generic pattern (e.g. Solana `-32009`
    vs `-32007`, Bitcoin warmup, Starknet class errors).
+   On REST, a refused Cosmos or Tron broadcast is read by its code next, then the rows
+   in the words of the node software behind the family's REST interface (the Substrate
+   sidecar, the Cosmos gateway, nodeos, the MultiversX gateway and, from v1.8.7,
+   toncenter). A chain with no family reads all of them. See
+   [Rows in a node software's words](../interfaces/rest.md#rows-in-a-node-softwares-words).
 2. **Tier 1 - generic semantic** matchers are the fallback. They are split by
    transport (`jsonrpc` / `rest` / `grpc`), so an EVM chain never evaluates gRPC
    matchers, and the reverse.
@@ -90,65 +107,8 @@ detected before either tier and always take precedence. Anything unmatched becom
 
 ### REST status codes
 
-A REST node has no error object, so the router reads the HTTP status instead: **every
-status outside 2xx is a node error**. The body still reaches the caller unchanged. The
-REST rules run specific-to-general. A body that names what went wrong is matched first,
-whatever the status; the status alone is the fallback. *Counts against the node* means
-the reply is evidence that the node is broken: it is marked unhealthy and advances the
-node's consecutive-failure count (see [`--bench-after`](cli.md)).
-
-| Reply | Code | Retried on another node? | Counts against the node? |
-| --- | --- | --- | --- |
-| Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
-| Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
-| Body says the block is beyond the node's head (`larger than the current largest block`, `requested block height is bigger then the chain length`, or a 400 with `unknown block`) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 500 with `is not available, lowest height` (Cosmos, pruned height) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
-| 500 with `unable to retrieve header and parent` (Substrate sidecar, unknown block) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
-| 500 with `decoding bech32 failed` (Cosmos, malformed address) | `USER_INVALID_PARAMS` (4003) | No | No |
-| **404** | `NODE_DATA_NOT_HELD` (2017) | **Yes** | No |
-| **401, 402, 403, 407, 426, 451** | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
-| 405 | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
-| 501 | `NODE_UNIMPLEMENTED` (2008) | Yes | No |
-| 410 | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
-| 429 | `NODE_RATE_LIMITED` (2005) | Yes, and the node is held off | No |
-| 408, 503 | `NODE_SERVICE_UNAVAILABLE` (2006) | Yes | Yes |
-| 500, any other body | `NODE_INTERNAL_ERROR` (2003) | Yes | Yes |
-| 502 | `NODE_BAD_GATEWAY` (2015) | Yes | Yes |
-| 504, 522, 524 | `NODE_GATEWAY_TIMEOUT` (2014) | Yes | Yes |
-| 520, 521, 523, 525, 526, 527, 530 | `NODE_SERVER_ERROR` (2004) | Yes | Yes |
-| 409 | `CHAIN_TX_ALREADY_KNOWN` (3007) | No | No |
-| 400, 406, 411, 412, 414, 415, 416, 417, 428, 431 | `USER_INVALID_REQUEST` (4002) | No | No |
-| 422 | `USER_INVALID_PARAMS` (4003) | No | No |
-| 413 | `USER_REQUEST_TOO_LARGE` (4006) | No | No |
-| Any other status, including 3xx | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
-
-**A REST 404 is retried.** A plain 404 means "not here": the node does not hold the
-data, has not seen it yet, or a gateway in front of it does not route the path. Another
-node may answer, so the router tries one, as it does for a JSON-RPC block-not-found or
-transaction-not-found. The node that answered 404 is not scored. The reply then
-carries a `Router-Retries` header counting the extra attempt (see
-[Response headers](../api/directives.md#response-headers)). A 404 whose body names a
-missing endpoint, route or path is a route refusal instead, `NODE_ENDPOINT_NOT_FOUND`.
-Since v1.6.0 that is also retried on another node, under the
-[node-refusal rule](#retry-cu-and-caching). Before v1.6.0 it was terminal.
-
-**A REST 401, 402, 403, 407, 426 or 451 is retried.** These are the endpoint refusing
-the router itself: its credentials, its plan or quota, a WAF or IP rule, a proxy that
-wants credentials, a protocol it will not speak, or a region it will not serve. Each
-provider has its own credentials and rules, so another provider can serve the same
-request. The router tries one and does not blame the refusing node. On JSON-RPC and
-gRPC a 401 named in the error message stays `NODE_UNAUTHORIZED`, which since v1.6.0 is
-retried the same way.
-
-A 500 is read as the caller's answer only when its body is one of the forms listed
-above. Any other 500 stays `NODE_INTERNAL_ERROR` and counts against the node, so a
-broken node that answers 500 with an empty or HTML body is still taken out of rotation.
-
-These retries are for reads. A write goes to several nodes at once and is not sent
-again, unless every node it went to was rate limited (a 429 or a rate-limit error). A
-rate-limited node turns a write away before running it, so sending it again cannot run
-it twice. The first node that accepts it answers the caller, whatever the others replied.
+How the router reads each HTTP status from a REST node, which statuses it retries and which
+count against the node, is on the [REST](../interfaces/rest.md) page.
 
 ### Retry, CU, and caching
 
@@ -166,19 +126,22 @@ question, read from the code's sub-category. Four groups have their own behaviou
   non-retryable error instead, such as a revert, the caller gets that error. A
   refusal of a method the chain spec does not list is final at the first node, because
   every node is expected to refuse it. `NODE_LIMIT_EXCEEDED` is the exception and stays
-  terminal, because the limit is usually one that every node shares. Before v1.6.0,
-  codes 2001, 2008, 2009, 2010 and 2016 were terminal, and the first four also cost
-  zero CU and had their response cached. No code carries that zero-CU carve-out any
-  more.
+  terminal, because the limit is usually one that every node shares. No code is charged
+  zero CU.
 - **Data not held** (`NODE_DATA_NOT_HELD`, `NODE_RESOURCE_NOT_FOUND`,
-  `NODE_RESOURCE_UNAVAILABLE`, the `CHAIN_*` state and data codes 3201–3206, and the
+  `NODE_RESOURCE_UNAVAILABLE`, the `CHAIN_*` state and data codes 3201-3206, and the
   Solana, Starknet and NEAR codes 3303, 3309, 3311, 3331, 3332, 3360 and 3361) is a
   node answering truthfully that it does not have the data. Retried, so another node
   in the same pool can answer. A retry does not add `archive`; see
   [Retry](../configuration/failover/retry.md#whats-retryable). The
   node that answered is not scored: a client polling for an unmined transaction gets
   not-found from every node, and scoring it would mark the whole fleet down for a
-  question none of them could answer.
+  question none of them could answer. A reply saying the record does not exist is
+  handled differently from one saying this node does not hold it: Solana's
+  `CHAIN_SOLANA_MISSING_LONG_TERM` (3302, `-32009`), and bitcoind's `-5` transaction and
+  block not-founds (3202, 3201). On a single read, those go to one more node only, and
+  then the node's reply is the answer. See
+  [How the router reads a JSON-RPC reply](../interfaces/jsonrpc.md#how-the-router-reads-a-json-rpc-reply).
 - **Rate limit** (`NODE_RATE_LIMITED`) → back off without marking the endpoint
   unhealthy (it is busy, not broken).
 - **User-input errors** (`USER_*`) are non-retryable but charge **normal CU**. The
@@ -187,7 +150,7 @@ question, read from the code's sub-category. Four groups have their own behaviou
 
 ---
 
-## Layer A - Protocol errors (`PROTOCOL_*`, 1000–1999)
+## Layer A - Protocol errors (`PROTOCOL_*`, 1000-1999) {#layer-a-protocol-errors-protocol_-10001999}
 
 Category: **Internal**. The router itself raises these errors, not nodes or
 chains.
@@ -205,9 +168,9 @@ chains.
 | 1009 | `PROTOCOL_NETWORK_UNREACHABLE` | Network or host unreachable (no route) | Yes |
 | 1010 | `PROTOCOL_NO_PROVIDERS` | No nodes/pairings available | No |
 | 1011 | `PROTOCOL_ALL_ENDPOINTS_DISABLED` | All node endpoints disabled | No |
-| 1012 | `PROTOCOL_PROVIDER_UNAVAILABLE` | Node service unavailable (gRPC UNAVAILABLE) | Yes |
-| 1013 | `PROTOCOL_PROVIDER_ABORTED` | Node aborted (gRPC ABORTED) | Yes |
-| 1014 | `PROTOCOL_PROVIDER_DATA_LOSS` | Node data loss (gRPC DATA_LOSS) | Yes |
+| 1012 | `PROTOCOL_PROVIDER_UNAVAILABLE` | The router could not deliver a gRPC call to the upstream: no stream was opened, for example after a failed TLS handshake or when the node's name resolves to no address. Also logged when a request pinned with `router-select-provider` cannot be served by that upstream. A node's own gRPC UNAVAILABLE is `NODE_SERVICE_UNAVAILABLE` (2006) | Yes |
+| 1013 | `PROTOCOL_PROVIDER_ABORTED` | Reserved; not produced by Smart Router. A node's gRPC ABORTED is `NODE_ABORTED` (2019) | Yes |
+| 1014 | `PROTOCOL_PROVIDER_DATA_LOSS` | Reserved; not produced by Smart Router. A node's gRPC DATA_LOSS is `NODE_INTERNAL_ERROR` (2003) | Yes |
 | 1015 | `PROTOCOL_INSUFFICIENT_PROVIDERS` | Insufficient providers available for addon or cross-validation | No |
 | 1020 | `PROTOCOL_RATE_LIMITED` | Router-side rate limit exceeded | No |
 | 1021 | `PROTOCOL_MAX_CU_EXCEEDED` | Maximum compute units exceeded for session | No |
@@ -235,7 +198,7 @@ chains.
 
 ---
 
-## Layer B - Node errors (`NODE_*`, 2000–2999)
+## Layer B - Node errors (`NODE_*`, 2000-2999) {#layer-b-node-errors-node_-20002999}
 
 Category: **External**. The blockchain node itself returns these errors (they are not
 execution or state errors). "Standard code" is the protocol-level code that the
@@ -251,8 +214,8 @@ matcher looks for.
 | 2006 | `NODE_SERVICE_UNAVAILABLE` | Node temporarily unavailable | Yes | HTTP 503 |
 | 2007 | `NODE_SYNCING` | Node is syncing/catching up | Yes | message match |
 | 2008 | `NODE_UNIMPLEMENTED` | Method not implemented on this node; another node may serve it | Yes | gRPC 12, HTTP 501 |
-| 2009 | `NODE_ENDPOINT_NOT_FOUND` | This node's front end does not route the path; another node may serve it | Yes | REST body says `endpoint not found`, `route not found` or `path not found`; a 404 named in a JSON-RPC or gRPC error message. A REST HTTP 404 is 2017 |
-| 2010 | `NODE_METHOD_NOT_ALLOWED` | HTTP method not allowed by this node; another node may serve it | Yes | HTTP 405, or body says `method not allowed` |
+| 2009 | `NODE_ENDPOINT_NOT_FOUND` | This node's front end does not route the path; another node may serve it | Yes | A 404 named in a JSON-RPC or gRPC error message. A REST HTTP 404 is 2017 |
+| 2010 | `NODE_METHOD_NOT_ALLOWED` | HTTP method not allowed by this node; another node may serve it | Yes | HTTP 405 |
 | 2011 | `NODE_LIMIT_EXCEEDED` | Request exceeds node limit (e.g. `eth_getLogs` range) | No | JSON-RPC -32005 |
 | 2012 | `NODE_RESOURCE_NOT_FOUND` | Resource not found at node level | Yes | JSON-RPC -32001 |
 | 2013 | `NODE_RESOURCE_UNAVAILABLE` | Resource exists but unavailable | Yes | JSON-RPC -32002 |
@@ -260,8 +223,11 @@ matcher looks for.
 | 2015 | `NODE_BAD_GATEWAY` | Bad gateway from node | Yes | HTTP 502 |
 | 2016 | `NODE_UNAUTHORIZED` | Upstream rejected the router's credentials on JSON-RPC or gRPC; another node's credentials may work | Yes | HTTP 401 on JSON-RPC and gRPC. A REST HTTP 401 is 2018 |
 | 2017 | `NODE_DATA_NOT_HELD` | Node does not hold the requested data: pruned, not seen yet, or never existed | Yes | REST HTTP 404; gRPC 5 (`NOT_FOUND`), gRPC 11 (`OUT_OF_RANGE`) |
-| 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule, proxy auth, protocol, region; another node may serve it | Yes | REST HTTP 401, 402, 403, 407, 426, 451 |
-| 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`) |
+| 2018 | `NODE_ACCESS_DENIED` | Endpoint refused the router itself: credentials, plan or quota, WAF or IP rule; another node may serve it | Yes | REST HTTP 401, 402, 403 (and 407, 426, 451 on a write) |
+| 2019 | `NODE_ABORTED` | Node aborted the operation. Sent by Sui for a submitted transaction that its validators rejected or dropped, and by CometBFT's `broadcast_tx_commit` for a transaction that passed `CheckTx` but was not committed within the node's timeout. The transaction may still land; whether to submit again is the client's call | No | gRPC 10 (`ABORTED`); Tendermint RPC -32603 `timed out waiting for tx to be included in a block` |
+| 2020 | `NODE_UNRECOGNIZED_ERROR` | Node answered with an error the router has no rule for: on GraphQL, an error with no code or an unknown code inside a 200, or a 4xx no rule names; on a REST read, a bare 409, a 407, 426 or 451, any other 4xx and any reply no rule reads; a Tron servlet error no Tron rule names. Another node may serve it, and the node that answered is not blamed | Yes | GraphQL and REST statuses no rule names |
+| 2021 | `NODE_URL_REFUSED` | The node url does not serve the interface as configured: an HTTP 404 or 405, or a redirect, on GraphQL's one url; a REST redirect the router does not follow | Yes | HTTP 3xx; GraphQL HTTP 404, 405 |
+| 2022 | `NODE_UNLISTED_SERVER_ERROR` | HTTP 5xx that no status rule names (REST) | Yes | REST HTTP 505-511, 528, 529, 531-599 |
 | 2101 | `NODE_BITCOIN_WARMUP` | Node still warming up (Bitcoin -28) | Yes | - |
 | 2102 | `NODE_BITCOIN_INITIAL_DOWNLOAD` | Node in initial block download (Bitcoin -10) | Yes | - |
 | 2103 | `NODE_BITCOIN_NOT_CONNECTED` | Node has no peers (Bitcoin -9) | Yes | - |
@@ -270,18 +236,18 @@ matcher looks for.
 Codes 2001, 2002, 2008, 2009, 2010, 2016 and 2018 are **node refusals**, and 2012,
 2013 and 2017 are **data not held**. Both groups are retried on another node without
 blaming the node that answered; see [Retry, CU, and caching](#retry-cu-and-caching).
-The refusals 2001, 2008, 2009, 2010 and 2016 were terminal before v1.6.0. On REST, the
-status-to-code map is in [REST status codes](#rest-status-codes).
+Code 2020 is retried without blame too.
+On REST, the status-to-code map is on the [REST](../interfaces/rest.md#how-the-router-reads-a-rest-reply) page.
 
 ---
 
-## Layer C - Blockchain errors (`CHAIN_*`, 3000–3999)
+## Layer C - Blockchain errors (`CHAIN_*`, 3000-3999) {#layer-c-blockchain-errors-chain_-30003999}
 
 Category: **External**. These errors come from the blockchain execution and state
 layer: transaction failures, state queries, and similar. Tier-2 (chain-specific) codes
 exist only where retryability differs from the generic pattern.
 
-### Transaction errors (3000–3099)
+### Transaction errors (3000-3099) {#transaction-errors-30003099}
 
 | Code | Name | Description | Retryable | Chains |
 | --- | --- | --- | --- | --- |
@@ -291,10 +257,10 @@ exist only where retryability differs from the generic pattern.
 | 3004 | `CHAIN_GAS_TOO_LOW` | Intrinsic gas too low | No | EVM |
 | 3005 | `CHAIN_GAS_LIMIT_EXCEEDED` | Exceeds block gas limit | No | EVM |
 | 3006 | `CHAIN_TX_UNDERPRICED` | Transaction gas price too low | No | EVM |
-| 3007 | `CHAIN_TX_ALREADY_KNOWN` | Transaction already in mempool | No | EVM, Starknet, XRP |
+| 3007 | `CHAIN_TX_ALREADY_KNOWN` | Transaction already in mempool | No | EVM, Starknet, XRP, Cosmos |
 | 3008 | `CHAIN_TX_REPLACEMENT_UNDERPRICED` | Replacement tx gas too low | No | EVM |
 | 3009 | `CHAIN_MEMPOOL_FULL` | Mempool/tx pool is full | No | EVM, Cosmos |
-| 3010 | `CHAIN_TX_TOO_LARGE` | Transaction exceeds size limit | No | EVM, Solana |
+| 3010 | `CHAIN_TX_TOO_LARGE` | Transaction exceeds size limit | No | EVM, Solana, Cosmos |
 | 3011 | `CHAIN_MAX_FEE_BELOW_BASE` | Max fee per gas below base fee | No | EVM (EIP-1559) |
 | 3012 | `CHAIN_INVALID_SEQUENCE` | Invalid sequence (Cosmos nonce equivalent) | No | Cosmos |
 | 3013 | `CHAIN_INSUFFICIENT_FEE` | Insufficient fee | No | Cosmos |
@@ -302,7 +268,7 @@ exist only where retryability differs from the generic pattern.
 | 3015 | `CHAIN_DOUBLE_SPEND` | Double spend / UTXO already spent | No | Bitcoin/UTXO |
 | 3016 | `CHAIN_INVALID_SIGNATURE` | Invalid transaction signature | No | Universal |
 
-### Execution errors (3100–3199)
+### Execution errors (3100-3199) {#execution-errors-31003199}
 
 | Code | Name | Description | Retryable | Chains |
 | --- | --- | --- | --- | --- |
@@ -315,7 +281,7 @@ exist only where retryability differs from the generic pattern.
 | 3107 | `CHAIN_ACCOUNT_NOT_FOUND` | Account/contract does not exist | No | Cosmos |
 | 3108 | `CHAIN_ZKEVM_OUT_OF_COUNTERS` | Polygon zkEVM prover exceeded circuit counter budget | No | EVM (Polygon zkEVM) |
 
-### State / data errors (3200–3299)
+### State / data errors (3200-3299) {#state-data-errors-32003299}
 
 | Code | Name | Description | Retryable | Chains |
 | --- | --- | --- | --- | --- |
@@ -326,20 +292,43 @@ exist only where retryability differs from the generic pattern.
 | 3205 | `CHAIN_DATA_NOT_AVAILABLE` | Historical data not available | Yes | Universal |
 | 3206 | `CHAIN_BLOCK_TOO_OLD` | Block results only for recent blocks | Yes | Cosmos |
 | 3207 | `CHAIN_LOG_RESPONSE_TOO_LARGE` | Log query returned too many results | No | EVM |
+| 3208 | `CHAIN_RESPONSE_TOO_LARGE` | Answer larger than the node serves in one reply, on every node alike (CometBFT genesis: use `genesis_chunked`) | No | Cosmos |
 
-Chain-specific Tier-2 ranges also exist for **Solana** (3300–3319), **Starknet**
-(3320–3339), **Bitcoin/UTXO** (3340–3359), and **NEAR** (3360–3379). See the
+Chain-specific Tier-2 ranges also exist for **Solana** (3300-3319), **Starknet**
+(3320-3339), **Bitcoin/UTXO** (3340-3359), **NEAR** (3360-3379), and **Tron**
+(3380-3399). The Bitcoin/UTXO codes are listed below. See the
 [registry source](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go)
 for the full list. Most are non-retryable. The retryable exceptions are the Solana
-`CHAIN_SOLANA_LEDGER_JUMP`, `CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, and
-`CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`; the Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`,
-`CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and `CHAIN_STARKNET_UNEXPECTED_ERROR`; and the NEAR
+`CHAIN_SOLANA_MISSING_LONG_TERM` (`-32009`, asked of one more node only),
+`CHAIN_SOLANA_LEDGER_JUMP`,
+`CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, `CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`, and, from
+v1.8.7, `CHAIN_SOLANA_EXCLUDED_FROM_INDEX`; the Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`,
+`CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and
+`CHAIN_STARKNET_UNEXPECTED_ERROR`; the Bitcoin `CHAIN_BITCOIN_INVALID_PARAMETER`,
+`CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY`, and `CHAIN_BITCOIN_TYPE_ERROR`; the NEAR
 block/chunk garbage-collection codes (`CHAIN_NEAR_UNKNOWN_BLOCK`, `CHAIN_NEAR_UNKNOWN_CHUNK`,
-`CHAIN_NEAR_NOT_SYNCED_YET`).
+`CHAIN_NEAR_NOT_SYNCED_YET`); and the Tron `CHAIN_TRON_BLOCK_HASH_NOT_HELD`.
+
+### Bitcoin/UTXO errors (3340-3359) {#bitcoin-utxo-errors-33403359}
+
+Bitcoin Core's own JSON-RPC error codes, on every chain of the `Bitcoin` family. bitcoind
+answers a JSON-RPC 1.0 request's error with HTTP 500. The router reads the code in the body,
+so each row gives the same verdict inside a 500 as inside a 200, and from v1.8.1 the same retry.
+
+| Code | Name | Description | Retryable | Chains |
+| --- | --- | --- | --- | --- |
+| 3341 | `CHAIN_BITCOIN_VERIFY_ERROR` | Transaction or block verification failed (Bitcoin -25) | No | Bitcoin/UTXO |
+| 3342 | `CHAIN_BITCOIN_VERIFY_REJECTED` | Transaction rejected by network rules (Bitcoin -26) | No | Bitcoin/UTXO |
+| 3343 | `CHAIN_BITCOIN_ALREADY_IN_CHAIN` | Transaction already confirmed (Bitcoin -27) | No | Bitcoin/UTXO |
+| 3344 | `CHAIN_BITCOIN_WALLET_INSUFFICIENT_FUNDS` | Wallet coin selection failed (Bitcoin -6). Not `CHAIN_INSUFFICIENT_FUNDS` (3003), a refused transaction | No | Bitcoin/UTXO |
+| 3345 | `CHAIN_BITCOIN_INVALID_PARAMETER` | Invalid parameter, or a parameter this node cannot serve (Bitcoin -8), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
+| 3346 | `CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY` | A key, address or object this node rejects or does not hold (Bitcoin -5), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
+| 3347 | `CHAIN_BITCOIN_DESERIALIZATION_ERROR` | Raw data in the request could not be decoded (Bitcoin -22): a transaction (`TX decode failed`), a PSBT, a block or a header. Every node decodes the same bytes alike, so the reply is the request's answer: the router does not retry it on another provider (inside bitcoind's 500, from v1.8.1), and the endpoint is not blamed | No | Bitcoin/UTXO |
+| 3348 | `CHAIN_BITCOIN_TYPE_ERROR` | A parameter of a JSON type the method does not take (Bitcoin -3). bitcoind versions disagree on some types, so another provider is asked, and the endpoint is not blamed. For example, `sendrawtransaction`'s second parameter was the boolean `allowhighfees` up to v0.18 and is the amount `maxfeerate` since v0.19 | Yes | Bitcoin/UTXO |
 
 ---
 
-## Layer D - User errors (`USER_*`, 4000–4999)
+## Layer D - User errors (`USER_*`, 4000-4999) {#layer-d-user-errors-user_-40004999}
 
 Category: **External**. These are malformed or invalid client requests. They are
 classified by the nature of the error, whether the router catches it before forwarding or the
@@ -392,6 +381,53 @@ inside one would again read as a success.
 
 ---
 
+## Cosmos broadcast refusals
+
+A Cosmos node refuses a transaction broadcast with HTTP 200 and says so in
+`tx_response.code`, where `0` means it took the transaction. So on a REST
+`POST /cosmos/tx/v1beta1/txs` reply, the router reads `tx_response.code` and
+`tx_response.codespace` and classifies the refusal by them, whether or not the reply
+has a `raw_log`:
+
+| Refusal (`codespace` / `code`) | Code |
+| --- | --- |
+| `sdk` / 32 (account sequence mismatch) | `CHAIN_INVALID_SEQUENCE` |
+| `sdk` / 19 (transaction already in the mempool) | `CHAIN_TX_ALREADY_KNOWN` |
+| `sdk` / 13 (insufficient fee) | `CHAIN_INSUFFICIENT_FEE` |
+| `sdk` / 5 (insufficient funds) | `CHAIN_INSUFFICIENT_FUNDS` |
+| `sdk` / 4 (signature verification failed) | `CHAIN_INVALID_SIGNATURE` |
+| `sdk` / 9 (unknown signer account) | `CHAIN_ACCOUNT_NOT_FOUND` |
+| `sdk` / 11 (out of gas) | `CHAIN_OUT_OF_GAS` |
+| `sdk` / 20 (mempool is full) | `CHAIN_MEMPOOL_FULL` |
+| `sdk` / 21 (transaction too large) | `CHAIN_TX_TOO_LARGE` |
+| Any other code, or a module's own codespace | `CHAIN_TX_REJECTED` |
+
+A reply with a block `height` above `0` (`BROADCAST_MODE_BLOCK`, served before Cosmos SDK
+v0.47) is not a refusal, whatever its `code`: the transaction ran, and the code is its outcome.
+
+As on the XRP Ledger, this matters for writes. A broadcast goes to every upstream and
+the caller gets the first acceptance, so a refusal that arrives first, such as one
+from a node that already has the transaction, does not end the broadcast. When every
+node refuses, the caller gets the first refusal unchanged, with HTTP 200 and
+`router-identified-node-error: true` (see
+[Response headers](../api/directives.md#response-headers)). A refusal is
+non-retryable and is **not** charged against the node that sent it: it is about the
+transaction or the chain, not the node's health. On REST, a refusal such as an account
+sequence mismatch that comes back while another node's copy may have run (that node
+answered a `5xx`, a `429` or a `409`, for example, or never answered) gives the caller
+`OUTCOME_UNKNOWN` instead, because that copy may hold the transaction. A node that answers it already holds
+the transaction (code 19) is passed back as before, even beside another node's `5xx`. See
+[What the caller gets on REST](../configuration/failover/backup.md#on-rest). This is so on
+routers built after v1.8.0.
+
+Tendermint RPC `broadcast_tx_sync` and `broadcast_tx_commit` (its `check_tx`), and gRPC
+`BroadcastTx`, are read the same way, with the same codes. Only these broadcasts are read this
+way. A transaction read back later, such as `GET /cosmos/tx/v1beta1/txs/{hash}`, is an ordinary
+answer even when its `code` is not `0`, and so is a `broadcast_tx_commit` whose `tx_result`
+failed: that transaction ran.
+
+---
+
 ## Chain families
 
 Tier-2 classification is based on a chain's **family**. An unregistered chain id
@@ -400,7 +436,7 @@ classification falls through to the transport-scoped Tier-1 matchers.
 
 | Family | Example chain ids |
 | --- | --- |
-| `EVM` | ETH1, SEP1, HOL1, ARBITRUM, POLYGON, BASE, OPTM, AVAX, BSC, BLAST, FTM250, SONIC, … |
+| `EVM` | ETH1, SEP1, HOL1, ARBITRUM, POLYGON, BASE, OPTM, AVAX, BSC, BLAST, FTM250, SONIC, CANTO, EOS, … |
 | `Solana` | SOLANA, SOLANAT, KOII, KOIIT |
 | `Bitcoin` | BTC, BTCT, LTC, LTCT, DOGE, DOGET, BCH, BCHT |
 | `CosmosSDK` | COSMOSHUB, LAVA, LAV1, AXELAR, EVMOS, OSMOSIS, JUN1, CELESTIA, … |
@@ -413,4 +449,6 @@ classification falls through to the transport-scoped Tier-1 matchers.
 | `TON` | TON, TONT |
 | `Tron` | TRX, TRXT |
 | `Cardano` | CARDANO, CARDANOT |
-| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1 |
+| `Substrate` | POLKADOT, KUSAMA, POLKADOTASSETHUB, KUSAMAASSETHUB, ACA, BITTENSOR, HYDRATION, … |
+| `MultiversX` | MULTIVERSX, MULTIVERSXAPI |
+| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1; on REST, every node software's rows run before Tier-1, after the broadcast-refusal rows |

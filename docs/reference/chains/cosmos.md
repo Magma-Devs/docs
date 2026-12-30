@@ -1,6 +1,6 @@
 ---
 title: "Cosmos"
-description: "Run Smart Router for Cosmos: example config across Tendermint RPC and REST."
+description: "Run Smart Router for Cosmos: example config across REST, gRPC and Tendermint RPC."
 ---
 
 # Cosmos
@@ -19,9 +19,12 @@ The default Cosmos setup runs three listeners, one per API interface:
 | `3361` | gRPC | gRPC services from the Cosmos SDK proto trees |
 | `3362` | Tendermint RPC | URI (`/status?...`) or JSON-RPC over POST |
 
+In `smartrouter_multichain.yml`, Cosmos instead uses REST `3364`, Tendermint RPC `3365`, and gRPC `3366`.
+
 | | |
 |---|---|
 | `chain-id` | `COSMOSHUB` |
+| Interfaces | [`rest`](../../interfaces/rest.md), [`grpc`](../../interfaces/grpc.md), [`tendermintrpc`](../../interfaces/tendermintrpc.md) |
 | Spec | [`specs/cosmoshub.json`](https://github.com/Magma-Devs/smart-router/blob/main/specs/cosmoshub.json) (imports `COSMOSSDK50` + `COSMOSWASM`, which pull in `COSMOSSDK` → `IBC` + `TENDERMINT`) |
 
 ## Supported method families

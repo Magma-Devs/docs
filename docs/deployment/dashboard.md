@@ -46,13 +46,13 @@ make up-cache    # same, plus the relay-cache sidecar wired in via --cache-be
 | <http://localhost:3001> | Grafana logs (`admin`/`admin`; anonymous viewer enabled) |
 | <http://localhost:3360> | router ETH1 JSON-RPC (WebSocket at `ws://localhost:3360/ws`) |
 | <http://localhost:7779> | router metrics (scraped by Prometheus) |
+| `3361`–`3367` | additional router listeners; active ports depend on config |
+| <http://localhost:5555> | cache metrics (cache profile) |
+| <http://localhost:3100> | Loki API (logs profile) |
 
 If a router already runs on the host's `:7779`, start only the dashboard + Prometheus
 with `docker compose up` (no router profile), and set
-`ROUTER_RELAY_HOST=host.docker.internal` so [live testing](#live-testing) reaches it. The
-[dashboard README](https://github.com/Magma-Devs/smart-router-dashboard/blob/main/README.md)
-has the full configuration: authentication, the values file, the logs profile, and how to
-point it at an existing router.
+`ROUTER_RELAY_HOST=host.docker.internal` so [live testing](#live-testing) reaches it. Set `SR_CONFIG_HOST` to the host path of your values file (default `./dev-config/values.yml`); it is mounted into both router and API. The logs profile provides Loki and Grafana; `make up` enables it. For sign-in setup, see [Authentication in the dashboard README](https://github.com/Magma-Devs/smart-router-dashboard/blob/main/README.md#authentication).
 
 ## Live testing
 

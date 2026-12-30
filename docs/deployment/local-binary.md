@@ -56,8 +56,8 @@ If you don't have a config yet, the [wizard](wizard.md) writes one and can run i
 ## Run the cache (optional)
 
 The cache runs as a separate process. Start it, then point the router at it with
-`cache-be:` in the config (the [cache section](docker-compose.md#add-the-cache) explains
-why it is a config key, not a flag):
+`cache-be:` in the config (the [cache section](cache/index.md#how-the-router-finds-it) explains
+how the config key and `--cache-be` flag interact):
 
 ```bash
 # terminal 1 - cache server (address is positional)

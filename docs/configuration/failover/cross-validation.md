@@ -50,7 +50,7 @@ router-cross-validation-max-participants: 3
 router-cross-validation-agreement-threshold: 2
 ```
 
-See [Directives](../../api/directives.md). The router reports the outcome in the response headers (`router-cross-validation-status`, `router-cross-validation-agreeing-providers`, and on failure `router-cross-validation-failure-reason`).
+See [Directives](../../api/directives.md#request-cross-validation). To ask only some of your nodes, see [Ask only some groups](#ask-only-some-groups). The router reports the outcome in the response headers (`router-cross-validation-status`, `router-cross-validation-agreeing-providers`, and on failure `router-cross-validation-failure-reason`).
 
 **2. Operator policy.** An operator can **mandate** cross-validation for a `(chain, interface, method)`, with floors and caps, or **forbid** clients from requesting it for a method. Policies go in a top-level `cross-validation` block in the [smart router config file](../config-file.md#cross-validation):
 
@@ -106,6 +106,37 @@ Diversity depends on your labels. If every upstream has the same `group-label`, 
 
 With no operator policy, the caller's headers alone decide. With no headers and no policy, cross-validation is off (`{MaxParticipants: 1, AgreementThreshold: 1}` is in effect disabled). The `CrossValidationParams` shape is defined in [`protocol/common/types.go`](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/types.go).
 
+### Ask only some groups
+
+A client can limit one cross-validated request to the nodes of some groups. Add `router-cross-validation-groups` to the two headers (from v1.8.1):
+
+```
+router-cross-validation-max-participants: 2
+router-cross-validation-agreement-threshold: 2
+router-cross-validation-groups: external
+```
+
+The value is one `group-label`, or several separated by commas. Names are case-sensitive. Nodes with no label are the group `default`.
+
+**When to use:** label your own nodes `internal` and third-party nodes `external`. A client can then ask what the third-party nodes agree on, and one of your own nodes never answers that question. Requests without the header are not affected.
+
+The header changes who can be asked, and nothing else. Every node of any other group, primary or backup, is left out of that request. The two numbers, the response headers and the operator's policy work as before, on the nodes that remain.
+
+| Case | What happens |
+|---|---|
+| A read without the two numbers, and no policy that mandates cross-validation | Refused as invalid cross-validation headers. No node is asked. |
+| The named groups have too few nodes, or no node carries the name | Refused with `router-cross-validation-failure-reason: insufficient-capacity`. No node is asked, and the router does not add nodes from another group. |
+| An operator policy mandates cross-validation for the method | The header narrows the policy's cross-validation too, with or without the two numbers. The policy's rules then apply to the named groups. |
+| That policy has `min-groups: 2`, and the client names one group | Refused with `insufficient-groups`. |
+| A write, such as `eth_sendRawTransaction` | The header is ignored, with no error. |
+| A method with `forbid-caller-cv: true` | The header is ignored, with no error. |
+| A subscription, such as `eth_subscribe` | The header is ignored, with no error. |
+
+!!! warning "Check which nodes were asked"
+    Where the header is ignored, any node may answer. A client that relies on the groups reads `router-cross-validation-all-providers` on the reply, which lists the nodes asked. A reply without that header was not cross-validated. A reply that lists a node outside the named groups was not limited to them.
+
+A backup of a named group is not counted when the router checks that there are enough nodes. It joins only when a primary of the named groups cannot take the request.
+
 ## Trade-offs
 
 - **Cost**: a request with `MaxParticipants: 3` costs 3× upstream calls. Use caching as well, so the multiplier does not apply to cache hits.
@@ -128,6 +159,6 @@ You can run both together.
 | `smartrouter_cross_validation_provider_agreements_total` / `_provider_disagreements_total` | per-provider agreement / disagreement counts |
 | `smartrouter_cross_validation_mismatch_total` | content outliers by `group` and `finality`. Divergence after finality is the most useful signal to alert on |
 | `smartrouter_cross_validation_failures_total` | failures broken down by `reason` (structural vs. quorum disagreement) |
-| Tracing | each fan-out attempt is a parallel span; the comparator's verdict is a span event |
+| Tracing | each fan-out attempt is a parallel span |
 
 See the [Metrics reference](../../reference/metrics.md#cross-validation) for labels and types.

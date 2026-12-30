@@ -71,32 +71,53 @@ curl -X POST http://127.0.0.1:3360 \
 
 A session's choice lasts about two router epochs (30 minutes at the default `--epoch-duration`). After that, the next request picks a node again.
 
+### A method the session's node has no URL for
+
+A node URL can be restricted to some methods with [`methods`](config-file.md#methods-restricting-a-url-to-some-methods). When a session's node has no URL for a request's method, the request cannot go to that node:
+
+1. The request is served by a node that has a URL for the method, picked for that request alone by the normal selection rules. A write goes to that one node, not to every node. If that node fails, the request is not retried on another one.
+2. The session keeps its node for the methods that node serves. A filter created on it is still read on it.
+3. Nothing is kept for the other node. Two such requests can be answered by different nodes, so a head read and the fetch that follows it may not agree when the session's node has no URL for either method. When two methods must agree, give the session's node a URL for both.
+
+This holds with and without `--shared-state`.
+
+Routers up to v1.7.6 do otherwise. Without `--shared-state`, the session moves to the node that served the request and stays there. With `--shared-state`, a request for that method fails until the session's choice expires.
+
 ## When to use it
 
 | Scenario | Sticky session? |
 |---|---|
 | Two or more calls that must agree: read the head, then fetch that block | **Yes**. This is what it is for |
 | Node-side state tied to one node, such as an `eth_newFilter` id or a subscription handle | **Yes** |
-| Read-your-own-write after `eth_sendRawTransaction` | **Yes**. The write itself then goes to the session's node only, not to every node: a sticky write gives up the broadcast. Send the write without the header if you want the broadcast, and the follow-up reads with it |
+| Read-your-own-write after `eth_sendRawTransaction` | **Yes**. The write itself then goes to one node only, not to every node: a sticky write gives up the broadcast. Send the write without the header if you want the broadcast, and the follow-up reads with it |
 | Independent single reads with no relationship to each other | No. Pinning gives up the optimizer's choice with no benefit |
 | A specific node you already know by name | No. Use [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) |
 
 ## Configuration
 
-Sticky sessions work across router replicas only when **both** of these are true:
+Sticky sessions work across router replicas only when **all** of these are true:
 
 | Requirement | How |
 |---|---|
 | A cache backend is configured | `cache-be:` in the [config file](config-file.md), or the [Redis / Valkey backend](../deployment/cache/redis.md) |
 | Shared state is enabled | `--shared-state` ([CLI flags](../reference/cli.md)) |
+| Every router replica runs v1.5.2 or later | Upgrade every replica. With the cache sidecar, upgrade the sidecar first (see [Upgrading from a release older than v1.5.2](#upgrading-from-a-release-older-than-v152)) |
 
-If either is missing, each replica keeps its own private table. The header still works **within** a single replica. Behind a load balancer, the same id can then reach a different node on each replica, which is the behaviour sticky sessions exist to prevent.
+If any of these is missing, each replica, or each older replica, keeps its own private table. The header still works **within** a single replica. Behind a load balancer, the same id can then reach a different node on each replica, which is the behaviour sticky sessions exist to prevent.
+
+### Upgrading from a release older than v1.5.2
+
+Upgrade the [cache sidecar](../deployment/cache/index.md) **before** the routers. A router on v1.5.2 or later with `--shared-state` stores session choices through calls that an older sidecar does not have. The router does not fall back to its own table when those calls fail. Every request with `router-stickiness` fails on that router until the sidecar is upgraded, and `smartrouter_csm_sticky_claims_total{outcome="error"}` rises. Requests without the header are served as usual.
+
+The [Redis / Valkey backend](../deployment/cache/redis.md) has no sidecar, so only the routers need upgrading.
+
+While the routers roll, a replica still on the older release does not read `router-stickiness` (releases before v1.7.0 read the session id under an older header name), so it picks a node for each request as if the header were absent. The same id can reach one node through such a replica and another node through the upgraded replicas. Sessions are shared across the fleet again once the last replica is upgraded.
 
 ## What happens when the session cannot be honoured
 
-The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer.
+The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer. There are two exceptions: within one replica, a node taken out of rotation by health checks is replaced (see below), and a request for a method the session's node has no URL for is served by another node (see [above](#a-method-the-sessions-node-has-no-url-for)).
 
-A request fails if the session's node cannot serve it, or if the cache backend that holds the session's choice is unreachable.
+A request fails if the session's node cannot serve it (it is busy, or too far behind the chain head), or if the cache backend that holds the session's choice is unreachable. A node taken out of rotation by health checks is replaced: within one replica, the session moves to a new node. With `--shared-state`, requests fail until the node is back or the session's choice expires.
 
 !!! info "Requests without the header are never affected"
     This applies only to traffic that carries `router-stickiness`. All other traffic is served as usual.
@@ -105,10 +126,11 @@ A request fails if the session's node cannot serve it, or if the cache backend t
 
 | Directive | Behaviour |
 |---|---|
-| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) | Wins. Naming a node explicitly is the more specific instruction. With `router-select-provider-allow-retry: true`, a named node that has no URL for the request's method is passed over, and the session decides as it would without the header. Routers up to v1.7.6 refuse that request. |
 | [Cross-validation](failover/cross-validation.md) | Wins. Cross-validation needs several nodes, so it cannot be pinned to one. |
 | [`router-extension`](../api/directives.md#override-the-extension) | A session id used for both plain and `archive` calls gets a separate node for each. |
-| [Retry](failover/retry.md) | A retry after a real error goes to a different node on purpose. |
+| [Retry](failover/retry.md) | Strict: the session node's answer, including an error, is returned. No retry or hedge changes nodes, and no `Router-Retries` header is sent. |
+| The [cache](../deployment/cache/index.md) | Neither read nor written. A request with a session id is answered by the session's node, never from the cache, where another node's answer may sit, and its answer is not kept for requests without the header. |
 
 ## Trade-offs
 

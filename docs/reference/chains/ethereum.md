@@ -13,6 +13,7 @@ Smart Router serves Ethereum mainnet over JSON-RPC. This page covers the support
 |---|---|
 | Default port | `3360` (override per `endpoints[]` entry) |
 | Calling convention | `POST /` with a JSON-RPC body |
+| Interfaces | [`jsonrpc`](../../interfaces/jsonrpc.md) |
 | Spec | [`specs/ethereum.json`](https://github.com/Magma-Devs/smart-router/blob/main/specs/ethereum.json) |
 
 ## Supported method families
@@ -86,7 +87,7 @@ If you used vendor-specific extensions (Alchemy enhanced APIs, QuickNode add-ons
 
 ## Run this example
 
-The repo has a ready-to-run config at [`config/smartrouter_examples/smartrouter_eth.yml`](https://github.com/Magma-Devs/smart-router/blob/main/config/smartrouter_examples). It uses two public upstreams (PublicNode, Tenderly) over HTTP + WS and needs no API key:
+The repo has a ready-to-run config at [`config/smartrouter_examples/smartrouter_eth.yml`](https://github.com/Magma-Devs/smart-router/blob/main/config/smartrouter_examples/smartrouter_eth.yml). It uses two public upstreams (PublicNode, Tenderly) over HTTP + WS and needs no API key:
 
 === "Docker Compose"
 

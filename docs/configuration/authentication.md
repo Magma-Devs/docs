@@ -1,6 +1,6 @@
 ---
 title: "Authentication"
-description: "Secure your Smart Router endpoints with authentication and access control."
+description: "Authenticate Smart Router to upstream nodes and keep credentials out of committed YAML. Put client authentication in a proxy."
 ---
 
 # Authentication
@@ -49,12 +49,23 @@ node-urls:
 
 The router appends the query string to every request to that URL.
 
+A parameter of the request's own query is left out when the `auth-query` or the URL's own
+query sets its name, or when its name starts with such a name followed by `[` or `.`, as
+`apikey[]`, `apikey[0]` and `apikey.v` do for `apikey`. Names are compared decoded and
+lowercased, with `+` read as a space and a `%` that starts no escape kept as it is. Any
+other parameter goes as the caller sent it, a dotted name such as Cosmos's
+`pagination.limit` included.
+
 ### API key in the URL path
 
 Some nodes put the key directly in the path (`https://eth-mainnet.example.com/v2/<KEY>`).
 That needs no `auth-config`: put the key in `url`. The key is now part of the URL, so
 treat the whole config (and any rendered endpoint URL the dashboard prints) as a
 bearer credential.
+
+An encoded slash (`%2F`) in the key reaches the node as written. Up to v1.8.0, REST
+requests and Tendermint RPC URI requests (a `GET` such as `/status`) decode the URL's
+path first, so the node gets a `/` there instead.
 
 ## Keeping secrets out of YAML
 
@@ -103,8 +114,8 @@ node-urls:
 
 Smart Router does not authenticate inbound client requests, enforce API keys, or
 rate-limit per client in v1. It leaves these to the edge on purpose. Put NGINX, a
-cloud load balancer, or an API gateway in front to handle client auth, CORS, and rate
-limiting. Behind a proxy, the router does honour `X-Forwarded-For` for IP-based logic.
+cloud load balancer, or an API gateway in front to handle client auth and rate
+limiting. The router uses `X-Forwarded-For` for upstream forwarding when `ip-forwarding` is on and in some log lines, not HTTP client rate limiting or an audit log. The per-client WebSocket limits read it only through trusted proxies; see [Forwarded client IP](../api/url.md#forwarded-client-ip). Router CORS is configured with `--cors-*` flags.
 
 For per-request *behaviour* overrides that clients can send (pinning a node, forcing
 a cache refresh, requesting cross-validation), see [Directives](../api/directives.md).

@@ -67,7 +67,7 @@ The request goes through the full pipeline (upstream selection, retry, hedging, 
 
 -   **Why Smart Router?**
 
-    The problems it solves and how it compares to a plain proxy.
+    What it adds over building your own RPC proxy.
 
     [Read the overview →](why.md)
 

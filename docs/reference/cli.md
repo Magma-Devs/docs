@@ -32,7 +32,7 @@ smartrouter <config.yml> --use-static-spec specs/ [flags...]
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--use-static-spec` | - | Load specs from a file, a directory, or a remote GitHub/GitLab URL. You can repeat the flag. For the same chain id, later sources override earlier ones. |
+| `--use-static-spec` | - | Required: load specs from a file, a directory, or a remote GitHub/GitLab URL. You can repeat the flag. For the same chain id, later sources override earlier ones. |
 | `--github-token` | - | GitHub PAT for private spec repos or higher rate limits. |
 | `--gitlab-token` | - | GitLab PAT for private spec repos. |
 
@@ -56,12 +56,12 @@ See [RPC Node selection](../configuration/projects/selection-policies.md).
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--set-relay-retry-limit` | `3` | Errors a request tolerates, across every node and error type (rate limits included), before it stops. `0` disables retries. The count does not know that a backup is still untried: with more primaries than this limit, a request whose primaries all fail stops before any backup. See [Primary and backup nodes](../configuration/failover/backup.md#errors-the-retry-limit-can-end-a-request-before-any-backup). |
+| `--set-relay-retry-limit` | `3` | Errors a request tolerates, across every node and error type (rate limits included), before it stops. `0` disables retries. The count does not know that a backup is still untried: with more primaries than this limit, a request whose primaries all fail stops before any backup. A read is the exception when every error it got is a fault that counts only once another node answers, such as a JSON-RPC `-32603` or a REST redirect the router does not follow: it can make one [deciding attempt](../configuration/failover/backup.md#the-deciding-attempt) past the limit, to a backup first, even at `0`. Up to v1.8.0 it stopped too. See [Primary and backup nodes](../configuration/failover/backup.md#errors-the-retry-limit-can-end-a-request-before-any-backup). It also bounds a new WebSocket or gRPC subscription: a subscribe tries at most this many more upstreams after the first, so `0` means one upstream per subscribe. An upstream whose connection pool in the router has no room for the subscription is passed without using up a retry. See [WebSocket and gRPC subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions). |
 | `--stateful-to-backup` | `false` | Also broadcast writes (transaction submission) to the backup tier. A write goes to every node it selects, so this sends **every** write to the backups, including the ones the primaries serve fine. See [Writes and batches](../configuration/failover/backup.md#writes-and-batches). |
-| `--bench-after` | `50` | Consecutive failed requests to one URL before the router takes it out of rotation. A success resets the count. A provider with every URL out is blocked, and requests go to the other primaries or the backups. Must be greater than 0. |
+| `--bench-after` | `50` | Consecutive failed requests to one URL before the router takes it out of rotation. A success resets the count. A read's fault in the node's own error document (a JSON-RPC error object, a REST JSON object, a GraphQL `errors` list), or on REST a redirect the router does not follow or a 2xx that is not JSON, counts only once another node answers the same request, and not when none does. Up to v1.8.0, only a GraphQL read's fault waited for another node's answer. On JSON-RPC, Tendermint RPC and REST, a gateway status such as `502` or `504` counts at once, whatever its body. A provider with every URL out is blocked, and requests go to the other primaries or the backups. Must be greater than 0. |
 | `--read-your-writes-window` | `30s` | How long a written transaction's sender and hash stay tied to the node that accepted it, so the sender's follow-up reads go there first (a backup included). Pod-local, first attempt only. `0` turns it off. |
 | `--default-processing-timeout` | `30s` | Total time budget for one relay, including all retries and hedges. |
-| `--min-relay-timeout` | `1s` | Lower limit for the per-attempt window, which sets when the router tries the next node. It does not cancel the attempt in flight. The `router-relay-timeout` header overrides it. |
+| `--min-relay-timeout` | `1s` | Lower limit for the per-attempt window, which sets when the router tries the next node. It does not cancel the attempt in flight. The `router-relay-timeout` header overrides it. The [Helm chart](../deployment/kubernetes.md#the-helm-chart) sets `10s`. |
 | `--max-caller-relay-timeout` | `0` | The longest time a caller's `router-relay-timeout` header can make the router hold one request. The flag only lets the header extend a request past the budget it gets without the header. It never shortens a request. `0` allows no extension. An extended request does not hedge. |
 | `--max-sessions-per-provider` | `1000` | Max concurrent sessions per node. |
 | `--maximum-streams-per-connection` | `100` | Max parallel streams over a single gRPC connection. |
@@ -114,8 +114,11 @@ Things to know before you turn it on:
   `smartrouter_chain_idle` is `1`.
 - **Subscriptions do not keep a chain awake.** An open `eth_subscribe` neither keeps a
   chain active nor wakes it. Unary requests over a websocket do.
-- **A disabled upstream recovers at the next epoch or after the wake.** Re-enabling an
-  upstream needs polls, so while a chain is idle it waits.
+- **A disabled upstream does not recover through polls while the chain is idle,** unless
+  `--chain-tracker-idle-poll-interval` keeps polling it. It comes back at the next full
+  verification pass that finds it passing (`--verifications-interval`), when a request it is
+  lent as the last chance succeeds, or through the background health prober once the wake
+  polls it again. An epoch boundary alone does not bring it back.
 
 ### Polling slower than the chain
 
@@ -166,16 +169,17 @@ divisor back toward `0.5` or `1`.
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--cache-be` | - | Address of the cache server (e.g. `127.0.0.1:20100`). In Compose the cache address usually comes from `cache-be:` in the config instead. |
-| `--shared-state` | `false` | Share state across router replicas through the cache backend (`cache-be` or `resp-cache`): the consumer-consistency "seen block", per-endpoint chain-tracker poll observations (so the fleet polls each upstream about once per interval instead of once per replica), and cross-pod sticky sessions. Poll sharing also requires `--cache-be`; see the [RESP backend caveats](../deployment/cache/redis.md#caveats). |
+| `--shared-state` | `false` | Share state across router replicas through the cache backend (`cache-be` or `resp-cache`): the consumer-consistency "seen block", per-endpoint chain-tracker poll observations (so the fleet polls each upstream about once per interval instead of once per replica), and cross-pod sticky sessions. |
 | `--resp-cache-addresses` | - | Comma-separated address(es) of a [RESP-compatible backend](../deployment/cache/redis.md) (Redis/Valkey). Enables the RESP backend, which takes precedence over `cache-be`. Standalone: the node address; sentinel: the sentinel addresses; cluster: the configuration endpoint. |
 | `--resp-cache-topology` | `standalone` | `standalone`, `sentinel`, or `cluster`. |
+| `--resp-cache-key-prefix` | - | Namespace for every key on the RESP backend (`[A-Za-z0-9._-]+`). Overrides `key-prefix` in the `resp-cache:` block; with neither set, the prefix is `sr`. Give each deployment that reads a different node set its own prefix. |
 | `--secondary-cache-be` | - | Address of an optional read-only [secondary cache](../deployment/cache/secondary.md), queried when the primary produces no hit. |
 | `--secondary-cache-timeout` | `50ms` | Time budget for each secondary cache lookup. A lookup that runs over it is treated as a miss. |
 | `--secondary-cache-mode` | `read-only` | Secondary cache access mode. Only `read-only` is supported. |
 
 !!! note "The RESP backend's full surface is config-file only"
-    You set TLS, credentials, credential rotation, the read/write split, and key prefixing
-    in the `resp-cache:` YAML block. Only addresses and topology have flags. See
+    You set TLS, credentials, credential rotation, and the read/write split
+    in the `resp-cache:` YAML block. Only addresses, topology and the key prefix have flags. See
     [Redis / Valkey backend](../deployment/cache/redis.md#configuration-reference).
 
 With `--shared-state`, every replica publishes each successful poll of an upstream to
@@ -201,15 +205,17 @@ Latency is never shared, because a peer's round-trip says nothing about this pod
 | --- | --- | --- |
 | `--rate-limit-websocket-requests-per-connection` | `-1` (unlimited) | Per-second request rate limit per WS connection. |
 | `--ban-duration-for-websocket-rate-limit-exceeded` | no ban | Ban duration once the WS rate limit is hit. |
-| `--limit-parallel-websocket-connections-per-ip` | `0` (unlimited) | Max parallel WS connections per IP. |
+| `--limit-parallel-websocket-connections-per-ip` | `0` (unlimited) | Max parallel WS connections per client address: the connection's own, or the one `X-Forwarded-For` names through `--websocket-trusted-proxies`. See [Forwarded client IP](../api/url.md#forwarded-client-ip). |
+| `--websocket-trusted-proxies` | loopback and private ranges | Proxies trusted to name the client in `X-Forwarded-For` for the per-client WS connection limit and the per-client cap on XRP Ledger subscriptions, as comma-separated IP addresses and CIDR ranges. Empty trusts none. The default is `127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7`. |
 | `--limit-websocket-connection-idle-time` | `1200` | WS idle timeout (seconds; default 20 min). |
-| `--skip-websocket-verification` | `false` | Skip startup WS verification for chains that require ws/wss endpoints. |
+| `--skip-websocket-verification` | `false` | Connect to ws(s) node urls without running any spec check over them. An upstream with no ws(s) url is served over http either way, without subscriptions, and publishes [`missing-url`](metrics.md#the-websocket-as-its-own-part) on a chain with subscriptions. |
+| `--websocket-upstream-connections-per-url` | `10` | The most WebSocket connections the router opens to one node URL for its subscriptions. An XRP Ledger subscription takes a connection of its own, so this is also how many of them one URL serves at once. One client address (an IPv6 client by its /64) holds at most half this many XRP Ledger subscriptions, and at least one. The count covers every URL of the chain together, and a subscription the client shares with another client counts too. See [backup failover](../configuration/failover/backup.md#websocket-and-grpc-subscriptions). |
 
 ## CORS & HTTP
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--cors-origin` | `*` | Allowed origins. |
+| `--cors-origin` | `*` | Allowed origin or comma-separated allowlist. A list echoes a matching caller origin with `Vary: Origin`; unlisted origins receive no allow-origin header. |
 | `--cors-headers` | simple-cors | Allowed headers (`*` for all). |
 | `--cors-methods` | `GET,POST,PUT,DELETE,OPTIONS` | Allowed methods. |
 | `--cors-credentials` | `true` | `Access-Control-Allow-Credentials` value. |
@@ -241,7 +247,11 @@ See [Metrics](metrics.md).
 | `--relays-health-enable` | `true` | Enable relay health checks. When `false`, `/readyz` and `/metrics/overall-health` always report `503`, so keep it on when you use a Kubernetes readiness probe. |
 | `--relays-health-interval` | `5m` | Interval between health checks while a chain is healthy. A client relay that an upstream answers with a result delays the probe, so this is how often an idle chain is re-checked. See [When readiness changes](metrics.md#when-readiness-changes). |
 | `--relays-health-unhealthy-interval` | `15s` | Probe interval while a chain is unhealthy, clamped to `--relays-health-interval`. It is also the longest a client relay that no upstream answered waits for the next probe. A router that is not ready gets no client relays, so this interval limits how fast `/readyz` follows upstreams going out of reach and coming back. |
-| `--epoch-duration` | `15m` | Duration of each epoch (e.g. `30m`). Epochs always run: if unset or `0`, the router uses `15m`. At each epoch boundary the router re-verifies the upstreams and rebuilds the serving tier. So an upstream that is demoted or recovers mid-epoch can take up to this long to show in `smartrouter_endpoint_serving_tier`. |
+| `--epoch-duration` | `15m` | Duration of each epoch (e.g. `30m`). Epochs always run: if unset or `0`, the router uses `15m`. Every router computes the same boundaries from the wall clock. At a boundary the router only rotates its sessions: it sends no spec checks and does not switch disabled node urls back on. Spec checks run on their own schedule, `--verifications-interval`. |
+| `--verifications-interval` | `15m` | How often each chain re-runs every spec check against every upstream (a full verification pass), independent of epochs. Startup verifies once. Each chain's first pass after that comes `min(--verifications-jitter, --verifications-interval)` plus a random offset inside the interval later: 2 to 17 minutes with the defaults, spread out even when a whole fleet starts at once. Each later pass waits the interval plus a random part of `--verifications-jitter` after the previous pass ends, so a slow pass never overlaps the next. Must be greater than `0`. See [Spec verification failures](metrics.md#spec-verification-failures). Routers up to v1.8.0 have neither flag and do not start with one (`unknown flag`). They run the full pass at each epoch boundary, and switch disabled node urls back on for every provider that does not fail it. |
+| `--verifications-jitter` | `2m` | The random spread added to each wait between full verification passes, so routers sharing an upstream account do not check it in the same second. The offset comes from each router's random startup id and the chain, so identical replicas still spread. `0` turns the spread off: every pass, the first included, waits exactly `--verifications-interval`. Must not be negative. |
+| `--verification-retry-delay` | `30s` | How long a spec check an upstream is failing waits for its first retry. Each check has its own wait, and each retry that still finds it failing doubles it, up to `--verification-retry-max-delay`, plus up to 20% jitter. `0` or less uses `30s`. See [Spec verification failures](metrics.md#spec-verification-failures). |
+| `--verification-retry-max-delay` | `15m` | The longest a failing spec check waits between retries. A value below `--verification-retry-delay` acts as that delay. |
 | `--shutdown-grace-period` | `25s` | Graceful-shutdown deadline for in-flight requests and WS clients. |
 
 ## Logging
@@ -264,7 +274,7 @@ See [Metrics](metrics.md).
 | `--debug-relays` | `false` | Add debug info to relay response metadata (pairs with the `router-debug-relay` header). |
 | `--debug-probes` | `false` | Add debug info to probe responses. |
 | `--enable-selection-stats` | `false` | Emit the `router-selection-stats` response header. |
-| `--debug-address` | - | Debug HTTP server for integration tests. It exposes `/debug/*`, including [`/debug/sticky-claims`](metrics.md#cross-pod-sticky-sessions). |
+| `--debug-address` | - | Debug HTTP server for integration tests. It exposes `/debug/*`, including [`/debug/sticky-claims`](metrics.md#cross-pod-sticky-sessions) and [`/debug/verification`](metrics.md#verification-state-on-the-debug-server). |
 | `--test-mode` | `false` | Send dummy data and print all listener metadata. |
 | `--allow-insecure-provider-dialing` | `false` | Allow non-TLS upstream connections. Dev/test only. |
 | `--pprof-address` | - | pprof server address (e.g. `localhost:6060`). |
@@ -283,9 +293,9 @@ Flags for `smartrouter cache <host:port>`:
 | `--metrics_address` | `disabled` | Prometheus metrics address for the cache (e.g. `0.0.0.0:5555`). |
 | `--max-items` | `2147483648` | Max number of entries to keep in the cache. |
 | `--expiration` | `1h` | TTL for finalized entries. |
-| `--expiration-non-finalized` | `500ms` | TTL for non-finalized entries. |
+| `--expiration-non-finalized` | `500ms` | Floor for a non-finalized entry's TTL. The TTL is max(block time / 8, this value × `--expiration-non-finalized-multiplier`). |
 | `--expiration-multiplier` | `1.0` | Multiplier on the finalized TTL (`1.2` = 20% longer). |
-| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the non-finalized TTL. |
+| `--expiration-non-finalized-multiplier` | `1.0` | Multiplier on the `--expiration-non-finalized` floor. |
 | `--expiration-blocks-hashes-to-heights` | `48h` | TTL for block-hash→height mappings. |
 | `--expiration-finalized-node-errors` | `250ms` | TTL for cached finalized node errors. |
 | `--log_level` | `info` | Cache log level (`trace`…`panic`). |

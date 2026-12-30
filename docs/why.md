@@ -1,6 +1,6 @@
 ---
 title: "Why Smart Router?"
-description: "Cut RPC costs with caching, add reliability with automatic failover, get full request visibility, and see how Smart Router differs from a plain reverse proxy."
+description: "Failover, cross-validation, caching, transaction broadcasting, multi-chain support and observability, without building your own RPC proxy."
 ---
 
 # Why Smart Router?
