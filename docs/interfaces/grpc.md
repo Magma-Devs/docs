@@ -146,6 +146,18 @@ are read by Sui's own rules. `FAILED_PRECONDITION` is `CHAIN_DOUBLE_SPEND` (3015
 does not count against the node. `RESOURCE_EXHAUSTED` is `NODE_RATE_LIMITED` (2005), even
 without a retry delay. What reaches you for either is in [Writes](#writes).
 
+On a Cosmos SDK chain, an `UNKNOWN` reply to `cosmos.tx.v1beta1.Service/BroadcastTx` that
+says `codespace sdk code 2: tx parse error`, which celestia-app answers for bytes that do not
+decode as a transaction, is the node refusing the transaction. It gets the code a
+`BroadcastTx` refusal with code `2` in codespace `sdk` gets in
+[Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals),
+`CHAIN_TX_REJECTED` (3014), and it is not retried and does not count against the node. Any
+other `UNKNOWN`, whatever its code, goes to the message rules above and the table below: for
+example `codespace sdk code 26: invalid height: … is not ready; please wait for first block`,
+which a node answers before it has a block, is `UNKNOWN_ERROR` (0). What reaches you is in
+[Writes](#writes). Up to v1.8.1, the decode refusal was `UNKNOWN_ERROR` (0), and it lowered the
+node's availability score.
+
 The general rules follow, and the first match decides. *Counts against the node* means
 the reply is evidence that the node is broken: the node is marked unhealthy and its
 consecutive-failure count goes up (see [`--bench-after`](../reference/cli.md)).
@@ -167,7 +179,7 @@ consecutive-failure count goes up (see [`--bench-after`](../reference/cli.md)).
 | `INTERNAL` (13), `DATA_LOSS` (15) | `NODE_INTERNAL_ERROR` (2003) | Yes | Yes |
 | `DEADLINE_EXCEEDED` (4), sent by the node before the router's deadline | `NODE_GATEWAY_TIMEOUT` (2014) | Yes | Yes |
 | `CANCELED` (1), sent by the node before the router's deadline | `NODE_SERVER_ERROR` (2004) | Yes | Yes |
-| Any other status, for example `PERMISSION_DENIED` (7), `UNAUTHENTICATED` (16), or `RESOURCE_EXHAUSTED` (8) without a retry delay | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
+| Any other status, for example `PERMISSION_DENIED` (7), `UNAUTHENTICATED` (16), `RESOURCE_EXHAUSTED` (8) without a retry delay, or an `UNKNOWN` (2) that no rule above reads | `UNKNOWN_ERROR` (0) | Yes | No, but it lowers the node's availability score |
 
 \* Retried on another node, except for a method the spec does not list: then the first
 refusal is the answer.
@@ -243,6 +255,14 @@ reply for whether the transaction may have run:
 
 - A `BroadcastTx` refusal with code `5` in codespace `sdk` (insufficient funds) shows it
   did not run. Any other refusal code may not be final.
+- On a Cosmos SDK chain, a `BroadcastTx` `UNKNOWN` saying
+  `codespace sdk code 2: tx parse error` shows it did not run on the node that answered:
+  that node could not decode the bytes as a transaction. Nodes running the chain's
+  software decode alike, but a node on another version, during an upgrade for example,
+  may decode them, and its reply then counts as above. When every node answers that, you
+  get one node's `UNKNOWN` as it sent it, with `router-write-outcome: rejected`. Up to
+  v1.8.1 you got the router's `UNKNOWN`, with `router-write-outcome: unknown`. An
+  `UNKNOWN` with any other code may not be final.
 - On `BroadcastTx` and `SendBlockItem`, a node's `PERMISSION_DENIED`, `UNAUTHENTICATED`,
   or `RESOURCE_EXHAUSTED` for a request larger than the node accepts, shows it did not
   run. On Sui, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `UNIMPLEMENTED`, an
@@ -330,6 +350,7 @@ three: `sui.rpc.v2.SubscriptionService/SubscribeCheckpoints`, `SubscribeEvents` 
 | The node refuses with `PERMISSION_DENIED`, `UNAUTHENTICATED` or `RESOURCE_EXHAUSTED` | It ends with `UNAVAILABLE`, `upstream refused the subscription`. A rate-limited node is also held off. |
 | Any other error | The router opens the stream again on the same node, with a growing delay, and you stay attached. After more than 5 restores without progress it gives up: `UNAVAILABLE`, `upstream subscription lost`. A restore that stays up for 30 seconds counts as progress. |
 | You fall 100 messages behind | It ends with `UNAVAILABLE`, `subscription ended: the client did not keep up with its pushes` |
+| The node's URL leaves rotation and stays out for the head-stall grace (6 block times, at least 30 seconds) while another node could take the stream | It ends with `UNAVAILABLE`, `upstream left rotation, subscribe again`. Call again: the router places the new stream on a node in rotation. See [Subscriptions](../configuration/failover/backup.md#websocket-and-grpc-subscriptions). Up to v1.8.0, the stream stays on its node. |
 | The router shuts down | It ends with `UNAVAILABLE`, `router is shutting down` |
 
 ## Calls the router does not serve
@@ -399,7 +420,7 @@ router's own error in its `router-error` trailer, shown in the second column.
 
 | Status | `router-error` | When |
 | --- | --- | --- |
-| `INVALID_ARGUMENT` (3), with one fixed sentence | `REQUEST_REFUSED` | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
+| `INVALID_ARGUMENT` (3), with one fixed sentence | `REQUEST_REFUSED` | The router refused the request itself, and no node received it: a `router-select-provider` name that none of the router's nodes carries (`Selected provider is not configured.`), a binary body that is not a protobuf message (`the request message is not a valid protobuf message`), or JSON the method's message cannot read (`the request message is not valid JSON for the method`) |
 | `UNIMPLEMENTED` (12), `The router does not serve this method` | `REQUEST_REFUSED` | The chain's spec switches the method off, or serves nothing on gRPC. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | `UNIMPLEMENTED` (12), `The router does not serve this gRPC call type: ...` | `REQUEST_REFUSED` | A call the router does not serve. See [Calls the router does not serve](#calls-the-router-does-not-serve). |
 | `UNIMPLEMENTED` (12), `The request was not sent: no provider asked describes this method` | `REQUEST_REFUSED` | A JSON request, and every node the router asked says it does not describe the method. No node received it. |
@@ -468,8 +489,8 @@ IP address in one is written `[address]`.
 | --- | --- |
 | `No pairings available.` | No node can take the request. |
 | `No Providers For Addon` | The method needs an add-on that no node serves. |
-| `Selected provider not available` | `router-select-provider` names a node the router cannot use for the request: a backup, a blocked node, or one that does not serve the request. With `--shared-state`, a sticky session's binding can cause it too, on a router or cache sidecar up to v1.8.7 (later ones [move the session](../configuration/sticky-sessions.md#when-the-sessions-node-is-gone-or-down)). |
-| `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case. |
+| `Selected provider not available` | `router-select-provider` names a node the router cannot use for the request: a blocked node, or one that does not serve the request. Up to v1.8.5, also a backup. With `--shared-state`, a sticky session's binding can cause it too, on a router or cache sidecar up to v1.8.7 (later ones [move the session](../configuration/sticky-sessions.md#when-the-sessions-node-is-gone-or-down)). |
+| `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case, and is spelled like neither. |
 | `Selected provider cannot be retried` | The pinned node is busy, or the request's own `router-providers-block` names it. |
 | `Sticky session provider cannot be retried` | The sticky session's node already failed this request, or the request's own `router-providers-block` names it. |
 | `Sticky session provider cannot take this request; a sticky request is not served by another provider` | The sticky session's node is busy. |
@@ -603,7 +624,7 @@ grpcurl -plaintext -H 'router-select-provider: no-such-node' \
 ```text
 ERROR:
   Code: InvalidArgument
-  Message: Selected provider is not configured
+  Message: Selected provider is not configured.
 ```
 
 **A pin on a node the router cannot use.** The refusal arrives as `UNAVAILABLE`, with the

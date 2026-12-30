@@ -102,15 +102,21 @@ with different ids shares one entry. The cache stores:
   (briefly), so a known-bad query is not sent again to every node.
 
 What is **not** cached: writes (`eth_sendRawTransaction` and similar), pending/`latest`
-mutable state beyond its short TTL, a JSON-RPC or
-Tendermint RPC reply whose `result` is `null` or `[]` (or a batch that includes one), and the answer to a request pinned to a node with
+mutable state beyond its short TTL, a JSON-RPC or Tendermint RPC reply whose `result` is
+`null` or `[]` (or a batch that includes one), a batch reply with a failed element or with
+a different number of elements than the request (a batch that holds a notification, for
+example; both from v1.8.1), and the answer to a request pinned to a node with
 [`router-select-provider`](../../api/directives.md#pin-to-a-specific-node) or
 [`router-stickiness`](../../api/directives.md#keep-a-session-on-one-node). A `null` or `[]`
 can be a lagging node's answer for data it has not seen yet, so the caller that asked gets
 it and the cache never does: a repeat of such a read reaches a node again. The same goes
 for a REST reply that answers nothing (`null`, `{}`, or only an error) for a block at or
 below the router's tip, and for a GraphQL reply with an error or with a root field that is
-`null` or `[]`. A pinned node's answer is that node's view, not the chain's. Each chain's
+`null` or `[]`. From v1.8.6 one `[]` is an answer, and is cached, when the request is not in a batch: a
+`debug_traceBlockByNumber` for a numbered block, or a `debug_traceBlockByHash`, of a block
+that has no transactions. A pinned node's answer is that node's view, not the chain's. A batch with a
+failed element that is already in the cache, written by a router up to v1.8.0 or by another
+writer, is passed over on either tier and the request goes to a node. Each chain's
 [spec](../../reference/chains/specs.md) categories decide which methods can be cached at
 all. It is not a setting on the cache.
 
@@ -123,7 +129,8 @@ The cache lookup is skipped for:
   answers to these are not written either;
 - a request carrying
   [`router-force-cache-refresh`](../../api/directives.md#force-a-cache-refresh). Its answer
-  is written and replaces the entry;
+  is not written either, so an entry already in the cache stays until it expires (up to
+  v1.7.6, the answer was written and replaced the entry);
 - a request running [cross-validation](../../configuration/failover/cross-validation.md),
   which needs fresh answers from several nodes to compare;
 - a retry after a node error the cache answered, which would find the same entry again;
@@ -131,8 +138,8 @@ The cache lookup is skipped for:
   [`router-select-provider`](../../api/directives.md#pin-to-a-specific-node),
   [`router-stickiness`](../../api/directives.md#keep-a-session-on-one-node) or
   [`router-providers-block`](../../api/directives.md#steer-node-selection). It is answered by a
-  node it allows, never by an entry another node wrote. A request that names or keeps a node
-  does not write the cache either. The answer to a request that only excludes nodes is still
+  node it allows, never by an entry another node wrote, and its answer is not written to the
+  cache either. Up to v1.8.5, the answer to a request that only excludes nodes was still
   cached for other requests.
 
 On v1.6.7 and earlier the cache was read first, so a request that named or kept a node

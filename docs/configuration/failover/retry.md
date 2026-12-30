@@ -63,8 +63,8 @@ Three startup flags control batch handling:
 | Flag | Default | Effect |
 |---|---|---|
 | `--disable-batch-request-retry` | `true` | Batches get no retry or failover. Set it to `false` to retry batches like single requests. Only do this if your clients never put writes in a batch. |
-| `--batch-node-error-on-any` | `false` | Decides when a batch response counts as a node error. By default, a batch is an error only if **no** sub-request succeeded, so one success hides failed sub-requests. Set it to `true` to count a batch as an error if **any** sub-request failed. |
-| `--max-batch-request-size` | `0` (unlimited) | Largest batch accepted. A larger batch is rejected before it reaches a node, with [`PROTOCOL_BATCH_SIZE_EXCEEDED`](../../reference/error-codes.md) (`1022`). |
+| `--batch-node-error-on-any` | `true` (`false` up to v1.8.0) | Decides when a batch response counts as a node error. By default, a batch is an error if **any** sub-request failed, and its worst failed sub-request decides how it counts. Set it to `false` to count a batch as an error only if **no** sub-request succeeded, so one success hides failed sub-requests. A batch that holds a write counts as an error only if every sub-request failed, under either value. From v1.8.1, either way, a batch with a failed sub-request is never cached and carries `router-identified-node-error: true` (one exception: see [Batches](../../interfaces/jsonrpc.md#batches)). |
+| `--max-batch-request-size` | `0` (unlimited) | Largest batch accepted. A larger batch is refused before it reaches a node (see [Requests the router answers itself](../../interfaces/jsonrpc.md#requests-the-router-answers-itself)). The router's log names the error [`PROTOCOL_BATCH_SIZE_EXCEEDED`](../../reference/error-codes.md) (`1022`), and the reply does not carry it. |
 
 With the default `--disable-batch-request-retry true`, `--batch-node-error-on-any` does not change whether a batch is retried. It still decides whether the batch response counts as a node error.
 
@@ -91,6 +91,11 @@ skips it for the rest of this relay, and for later relays, until the hold-off ex
   (capped at 1h). Otherwise it starts at 30s and doubles on each consecutive `429` from
   the same URL, capped at 30m. Up to 20% jitter is added so a fleet held off by the same
   vendor does not come back in one burst.
+- **A burst counts once** (from v1.8.1). A `429` that arrives while the node or its whole provider is
+  already held off, such as the reply to a request that was already in flight, adds no
+  strike and does not restart or extend the hold-off. Only a longer `Retry-After` moves
+  it: the node stays held off at least that long. Such a `429` is counted as `suppressed`
+  (see [Observability](#observability)).
 - **Account-wide caps.** When two different URLs of the same provider are held off at
   once, the whole provider is held off on every chain. A vendor cap is usually
   per-account, and per-URL hold-offs alone would keep overloading the account through
@@ -98,8 +103,13 @@ skips it for the rest of this relay, and for later relays, until the hold-off ex
 - **Any answer clears it.** Once the node answers a request, with a success or a real
   error, its hold-off and strike count are cleared.
 - **You still get an answer.** If every candidate is held off, the router uses the one
-  whose hold-off expires soonest. The router never creates its own `429` for the client,
-  and never forwards `Retry-After`. A `router-select-provider` pin and existing sticky
+  whose hold-off expires soonest. A hold-off never makes the router answer with its own
+  `429`, and the router never writes its own `Retry-After`: a node's answer that goes
+  back to the client carries the node's own `Retry-After` as it came, never the hold-off
+  the router computed. The router's own `429` comes only when every node it asked was
+  rate limiting and none sent an answer it can pass on (JSON-RPC and Tendermint RPC,
+  from v1.8.1).
+  A `router-select-provider` pin and existing sticky
   sessions bypass the hold-off, because an explicit request takes priority.
 
 The same hold-off also covers spec re-verification, recovery probes and WebSocket
@@ -116,7 +126,7 @@ The `router-select-provider` header is strict by default: the selected node's an
 | `smartrouter_retries_total` | retry attempts triggered (beyond the first try) |
 | `smartrouter_retries_success_total` / `smartrouter_retries_failed_total` | retried requests that succeeded / failed |
 | `smartrouter_retry_attempts` | histogram of attempts per retried request (buckets 1…10) |
-| `smartrouter_rate_limit_holdoffs_total` | hold-off events by `provider` and `event` (`recorded` / `escalated` / `cleared`). This is the signal that an upstream is rate-limiting you |
+| `smartrouter_rate_limit_holdoffs_total` | hold-off events by `provider` and `event` (`recorded` / `escalated` / `cleared`, and from v1.8.1 `suppressed`). This is the signal that an upstream is rate-limiting you |
 | `smartrouter_rate_limit_holdoff_seconds` | histogram of applied hold-off durations, per `provider` |
 | Tracing | each retry attempt is a span; use the trace ID in the response headers to correlate them |
 
