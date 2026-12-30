@@ -140,7 +140,7 @@ With `--shared-state`, the replica that finds the node gone or down moves the se
 
 What your client sees:
 
-- **Removing a node from the config costs no failed request.** A node that goes down costs a few: up to three on each replica that serves the session.
+- **Removing a node from the config costs no failed request.** A node that goes down costs a few on each replica that serves the session: its requests there fail until three in a row have failed and the node's last health poll has failed too, or until that replica reads that another replica moved the session, within about 5 seconds.
 - **The new node may not agree with the old one.** It can be a few blocks behind, and it does not have state that lives on one node, such as an `eth_newFilter` id. When `Router-Provider-Address` changes during a sequence, start the sequence again: read the head again, or create the filter again.
 - **With no other primary to move to, the backups serve the session**, without a choice. Two calls can then be answered by different nodes. If the session's own node comes back before the choice expires, the session returns to it.
 
@@ -161,7 +161,7 @@ Routers up to v1.8.7 do otherwise. With `--shared-state`, every request of such 
 
 ## Trade-offs
 
-- **Availability**: the guarantee is fail-closed, so a request fails rather than being served by another node. When a node goes down, a session loses a few requests before it moves. Traffic without the header is unaffected.
+- **Availability**: the guarantee is fail-closed, so a request fails rather than being served by another node. With `--shared-state`, a session whose node goes down loses a few requests before it moves. Without it, the session stays on that node until the node's URLs leave rotation. Traffic without the header is unaffected.
 - **Node selection**: a session stays on the node chosen first, even if another becomes a better choice during the session. The router makes the choice again about every two epochs.
 - **Latency**: the first request for a session on each replica needs one lookup in the cache backend. Later requests are answered from that replica's own memory, with one more lookup every 5 seconds while the session is active.
 
