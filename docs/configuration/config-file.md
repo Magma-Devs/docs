@@ -95,7 +95,7 @@ Each entry is one named backend that serves one chain + interface, with one or m
 | `api-interface` | yes | Interface this backend serves. Must match the listener. |
 | `node-urls` | yes | One or more URL entries (below). |
 | `stake` | no | Optional weight for selection scoring. Omit it (or set `0`) to apply the default static-node boost. |
-| `group-label` | no | Optional provider-group id (e.g. `quicknode`, `alchemy`, `infura`, or a tier such as `tier-1`) for [cross-validation](failover/cross-validation.md) group-diversity policies. Has no effect unless a policy requires group spread. |
+| `group-label` | no | Optional provider-group id (e.g. `quicknode`, `alchemy`, `infura`, or a tier such as `tier-1`) for [cross-validation](failover/cross-validation.md). It has no effect on its own. A policy uses it to require [group spread](failover/cross-validation.md#group-diversity), and a client uses it to [ask only some groups](failover/cross-validation.md#ask-only-some-groups). |
 
 ```yaml
 direct-rpc:
@@ -211,7 +211,7 @@ Across providers:
 
 The router's own checks still reach every URL, whatever its list. When it loads a provider, and again at each full verification pass ([`--verifications-interval`](../reference/cli.md#lifecycle-health)), it verifies each URL with its chain's checks (on Ethereum, `eth_chainId`, `eth_getCode` and `eth_getBlockByNumber`), and it reads each URL's chain head (`eth_blockNumber`) while it runs. A URL whose node answers only its listed methods fails that verification and is dropped. A URL with a `methods` list must also answer its chain's verification and head methods.
 
-WebSocket URLs and subscriptions do not read the list: a `wss://` URL with a list still receives subscriptions such as `eth_subscribe`.
+Subscriptions read the list too, by the same rules among the provider's URLs that carry subscriptions (its `ws(s)://` URLs, or every URL of a gRPC provider). A `ws(s)://` URL whose list does not name the subscribe method (`eth_subscribe`, or the chain's other subscription methods) never receives that subscription. While a `ws(s)://` URL that names it is in rotation, the provider's `ws(s)://` URLs with no list do not receive it either. On gRPC, a streaming method goes only to URLs that may take it by the same rules. Routers up to v1.8.0 do otherwise: a `ws(s)://` or gRPC URL with a list still receives every subscription.
 
 ### `internal-path` - the URL for each path of the spec
 
@@ -223,17 +223,26 @@ and `/v3` on TON. A request for one of those APIs goes to a URL that serves its 
   paths: an `http(s)://` URL the paths without subscriptions, a `ws(s)://` URL the paths with
   them. For each path, the router dials the URL with the path put under the URL's own path, one
   slash between them, and the URL's query after it: `https://node.example/key?network=main`
-  serves `/v2` at `https://node.example/key/v2?network=main`.
+  serves `/v2` at `https://node.example/key/v2?network=main`. A URL whose own path already ends
+  in a spec path is the exception, in the next two items.
 - A URL without `internal-path` whose own path already ends in a spec path serves that path as
   written, a query or one trailing slash after the path included:
   `https://node.example/api/v2?api_key=KEY` and `https://node.example/api/v2/` serve `/v2` as
   written. A query that only spells the path does not count:
   `https://node.example/api?next=/v2` serves `/v2` at `https://node.example/api/v2?next=/v2`.
+- Such a URL serves each of the spec's other paths in that path's place, not under it. The
+  router cuts the path, and one trailing slash after it, off the end of the URL's own path, puts
+  the other path there, and keeps the URL's query. On TON,
+  `https://toncenter.com/api/v2?api_key=KEY` serves `/v2` as written and `/v3` at
+  `https://toncenter.com/api/v3?api_key=KEY`, and `https://node.example/api/v2/` serves `/v3` at
+  `https://node.example/api/v3`. When the URL's own path ends in more than one spec path, the
+  longest is the one replaced: on Starknet, `wss://node.example/ws/rpc/v0_8` ends in both
+  `/ws/rpc/v0_8` and `/rpc/v0_8`, and serves `/ws/rpc/v0_9` at `wss://node.example/ws/rpc/v0_9`.
 
-Such a URL still gets the spec's other paths under its own path: for `/v3`, the router dials
-`https://node.example/api/v2` as `https://node.example/api/v2/v3`, a URL most nodes do not serve.
-On TON, `/v3`'s chain-id check then fails at startup, so that URL serves no `/v3` requests. To
-serve each path from a URL of its own, set `internal-path` on each URL:
+The router does not ask whether a node serves the other paths at those URLs. A URL its node does
+not serve fails that path's checks at startup, as any URL does, and serves none of that path's
+requests. When a node serves its paths at URLs of another shape, set `internal-path` on each
+URL:
 
 ```yaml
     node-urls:
@@ -247,6 +256,8 @@ Up to v1.8.0, the router appends the path to the URL's text, unless that text al
 the path: `https://node.example/key?network=main` serves `/v2` at
 `https://node.example/key?network=main/v2`, `https://node.example/api/v2/` serves it at
 `https://node.example/api/v2//v2`, and `https://node.example/api?next=/v2` serves it as written.
+A URL whose text ends in another spec path gets the path appended too:
+`https://node.example/api/v2` serves `/v3` at `https://node.example/api/v2/v3`.
 
 ### `accept-encoding` - compressed upstream replies
 

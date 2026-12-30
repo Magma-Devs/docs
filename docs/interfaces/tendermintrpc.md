@@ -37,8 +37,19 @@ A URI-style `GET` such as `/block?height=5` goes to the node as that `GET`, with
 path and query and no body.
 
 - Your path goes under the node URL's own path, and your query after the node URL's own
-  query. A query parameter that the node URL already sets is left out of yours. The rest
-  of your query goes as you sent it.
+  query. A query parameter that the node URL or its `auth-query` sets is left out of
+  yours, and so is one whose name starts with such a name followed by `[` or `.` (see
+  [API key in a query parameter](../configuration/authentication.md#api-key-in-a-query-parameter)).
+  The rest of your query goes as you sent it.
+- The path starts at the first character after the leading slashes, however many you
+  send: `//x/block` is the path `x/block`. A plain `.` or `..` segment is resolved, so
+  `x/../block` and `//../block` are `block`, and the node gets the resolved path under the
+  node URL's own path.
+- A path with a backslash, or with a segment that is `.` or `..` only once it is cut at
+  its first `;` or NUL, or only once it is decoded one more time (such as `%252e`, or
+  `%252e%252e;%25`, where a `%` that starts no escape stays as it is), cannot be read.
+  The router answers it with `400` and `The request path cannot be read.` without calling
+  a node.
 - The router reads the path as the method, to route and cache the request.
 - The router does not check the values. The node judges them.
 - The node's reply reaches you as the node sent it. CometBFT answers a URI request with
@@ -67,7 +78,12 @@ The shape of a router error depends on the request:
 - **`GET`:** `{"error":"{\"Error_GUID\":\"<guid>\",\"Error\":\"<reason>\"}"}`
 
 `Error_GUID` is the request id. When the reply carries a `Router-Guid` header, it holds
-the same value. A URL or IP address in `<reason>` reads `[address]`.
+the same value. A URL or IP address in `<reason>` reads `[address]`. When
+[`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the
+router cannot use for the request, the reply is the router's own JSON-RPC error instead, on
+a `GET` too: status `500` and
+`{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32091,"message":"The selected provider cannot be asked.","data":{"guid":"<guid>","router_error":"PROVIDER_UNAVAILABLE"}}}`,
+with `id` `-1` for a `GET`.
 
 ## How the router reads a Tendermint RPC reply
 
@@ -207,7 +223,16 @@ Subscriptions run over the WebSocket with `subscribe`, `unsubscribe` and
   ends your other subscriptions on it: reconnect and subscribe again. An error the node
   sends on the subscription ends only that subscription, with no restore and no message,
   and the WebSocket stays open.
-- **Over HTTP**, `subscribe` is not refused. It goes to one node like any read.
+- **Over HTTP**, `subscribe`, `unsubscribe` and `unsubscribe_all` are refused, and no node
+  is called. That applies to a `POST`, alone or inside a batch, and to a `GET` such as
+  `/subscribe?query=…`. The reply is `400`, the router's code `-32090`, and
+  `REQUEST_REFUSED` in `error.data.router_error`, with the `guid` in `error.data` and in
+  `Router-Guid`. A `POST` keeps your `id`, and a `GET`, which has none, gets `id: -1`. A
+  batch is refused whole, with one error object under `id: null`, and nothing in it is
+  sent. When it also holds a write, the object carries `error.data.write_outcome:
+  "not_sent"`, and `Router-Write-Outcome` gives one value per request, `not_sent` for each
+  write and `-` for anything else. Subscribe over the WebSocket instead. Up to v1.8.0,
+  `subscribe` over HTTP went to one node like any read.
 - **Limits** are the same as on [JSON-RPC](jsonrpc.md#subscriptions): 10 subscribes and
   20 unsubscribes per minute per connection, and a client that falls 100 events behind is
   dropped with close code `1013`.

@@ -14,7 +14,7 @@ which go back to the caller.
 
 | What comes in | What the router does |
 | --- | --- |
-| A method the chain's spec declares for REST, on any path, for example `GET /cosmos/base/tendermint/v1beta1/blocks/latest`. Cosmos and Aptos declare `GET` and `POST`. | Sends the same method, path and query string to a node. A `POST`, `PUT` or `PATCH` sends its body too. Any other method sends no body. A path the spec does not list is sent too. |
+| A method the chain's spec declares for REST, on any path, for example `GET /cosmos/base/tendermint/v1beta1/blocks/latest`. Cosmos and Aptos declare `GET` and `POST`. | Sends the same method, path and query string to a node. A `POST`, `PUT` or `PATCH` sends its body too. Any other method sends no body. A path the spec does not list is sent too. A query parameter that the node URL or its `auth-query` sets is left out (see [API key in a query parameter](../configuration/authentication.md#api-key-in-a-query-parameter)). |
 | A write: a request the chain's spec marks as a write, for example `POST /cosmos/tx/v1beta1/txs` | Sends it to several nodes at once (see [Writes on every interface](index.md#writes-on-every-interface)). The first node that accepts it answers the caller. |
 | A method the path is not served with, for example `PUT` on Cosmos | Not sent. The router answers `405`, with `Allow` naming the methods the path is served with (see [Replies the router writes](#replies-the-router-writes)). |
 | `OPTIONS`, or a `GET` on the health check path (`/router/health` by default) | Not sent. The router answers itself: `204` with no body to `OPTIONS` (the CORS preflight), and the router's health to the health check path. |
@@ -46,7 +46,9 @@ A 2xx reply is a node error in these cases:
 The rules run from specific to general. A body that names what went wrong is matched
 first, whatever the status, except that a read's 401, 402 or 403 is decided by its status
 alone. The status alone is the fallback. A row that names a node software, such as the
-Cosmos gateway or the Substrate sidecar, is read on the chains that run it.
+Cosmos gateway or the Substrate sidecar, is read only on the chains of the family that runs
+it and on a chain with no family (see
+[Rows in a node software's words](#rows-in-a-node-softwares-words)).
 *Counts against the node* means the reply is evidence that the node is broken: the node is
 marked unhealthy and its consecutive-failure count goes up (see
 [`--bench-after`](../reference/cli.md#retry-timeout-failover)).
@@ -66,25 +68,28 @@ write's code differs from a read's, the row says so.
 
 These are the rules of routers built after v1.8.0. Up to v1.8.0, a REST 409 is
 `CHAIN_TX_ALREADY_KNOWN` and not retried, a 407, 426 or 451 is `NODE_ACCESS_DENIED`, a body
-phrase can decide a 401, 402 or 403, a 404 on a path the spec does not list is retried
+phrase can decide a 401, 402 or 403, a body that says `endpoint not found`, `route not found` or
+`path not found` is `NODE_ENDPOINT_NOT_FOUND` (2009) and one that says `method not allowed` is
+`NODE_METHOD_NOT_ALLOWED`, whatever the status, a 404 on a path the spec does not list is retried
 while a 401, 402, 403, 407, 426 or 451 there ends the request, any other 4xx is
 `UNKNOWN_ERROR`, every node error carries `router-identified-node-error`, and a request
 follows any redirect, a write's included.
 
+A row that quotes a node software is read on the chains of the families it names and on a
+chain with no family. Aptos's `mempool_is_full` is read on `Aptos` chains only.
+
 | Reply | Code | Retried on another node? | Counts against the node? |
 | --- | --- | --- | --- |
-| Body says `endpoint not found`, `route not found` or `path not found`, any status | `NODE_ENDPOINT_NOT_FOUND` (2009) | Yes | No |
-| Body says `method not allowed`, any status | `NODE_METHOD_NOT_ALLOWED` (2010) | Yes | No |
-| Body says the block is beyond the node's head: `Specified block number is larger than the current largest block` (Substrate sidecar) or `requested block height is bigger then the chain length` (Cosmos) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (read on EVM-family chains and on chains with no family). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 500 with `is not available, lowest height` (Cosmos, pruned height) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
-| 500 with `unable to retrieve header and parent` (Substrate sidecar, unknown block) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
-| 500 with `transaction not found` (MultiversX) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
-| 500 with `decoding bech32 failed` (Cosmos, malformed address) | `USER_INVALID_PARAMS` (4003) | No | No |
-| 500 answering a transaction search by events with the node's reason the query could not be read: it is too long, does not parse or compile, or names a `tx.hash` that is not hex (Cosmos) | `USER_INVALID_PARAMS` (4003) | No | No |
-| 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (Cosmos, the node's transaction index is off) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
-| 500 with `could not find validator set for height #<N>` (Cosmos, the node does not hold that height's validator set) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
-| 507 with `error_code` `mempool_is_full` (Aptos, transaction submit) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
+| Message starts with the node's sentence that the block is beyond its head, in any case and under any status: `Specified block number is larger than the current largest block` (the Substrate sidecar; `Substrate` chains) or `requested block height is bigger then the chain length` (the Cosmos gateway; `CosmosSDK` and `EVM` chains). The sentence may follow the gRPC status a Cosmos gateway on Cosmos SDK v0.45, or one with its gRPC server off, writes first: `rpc error: code = <code> desc = `. The same sentence later in the message, such as in a quote of the request, is not read by this row | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 400 whose message is nodeos's `Unknown Block` sentence, in any case, with nothing after it (EOS's nodeos; `EVM` chains). A 400 whose message holds those words inside other text is read by its status | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 500 with `is not available, lowest height` (the Cosmos gateway, pruned height; `CosmosSDK` and `EVM` chains) | `CHAIN_STATE_PRUNED` (3204) | Yes | No |
+| 500 with `unable to retrieve header and parent` (the Substrate sidecar, unknown block; `Substrate` chains) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 500 with `transaction not found` (the MultiversX gateway; `MultiversX` chains) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
+| 500 with `decoding bech32 failed` (the Cosmos gateway, malformed address; `CosmosSDK` and `EVM` chains) | `USER_INVALID_PARAMS` (4003) | No | No |
+| 500 answering a transaction search by events with the node's reason the query could not be read: it is too long, does not parse or compile, or names a `tx.hash` that is not hex (CometBFT through the Cosmos gateway; `CosmosSDK` and `EVM` chains) | `USER_INVALID_PARAMS` (4003) | No | No |
+| 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (CometBFT through the Cosmos gateway, the node's transaction index is off; `CosmosSDK` and `EVM` chains) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
+| 500 with `could not find validator set for height #<N>` (CometBFT through the Cosmos gateway, the node does not hold that height's validator set; `CosmosSDK` and `EVM` chains) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
+| 507 with `error_code` `mempool_is_full` (Aptos, transaction submit; `Aptos` chains) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
 | **404** | `NODE_DATA_NOT_HELD` (2017) | **Yes** | No |
 | **401, 402, 403**, whatever the body | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
 | 407, 426, 451 | `NODE_UNRECOGNIZED_ERROR` (2020); on a write, `NODE_ACCESS_DENIED` (2018) | Yes | No |
@@ -111,7 +116,45 @@ The codes are explained in [Error codes](../reference/error-codes.md).
 Every 5xx also lowers the node's availability score, which the router ranks nodes by,
 even on a row where it does not count against the node. Two replies are the exception: a
 500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
-above, and Aptos's `mempool_is_full`.
+above on the chains that read them, and Aptos's `mempool_is_full`.
+
+### Rows in a node software's words
+
+The Substrate API sidecar, the Cosmos SDK's gRPC gateway, nodeos, the MultiversX gateway
+and, from v1.8.7, toncenter (TON's HTTP API) each word their errors their own way. The rows
+that quote them are read by the chain's family, which a chain takes from its spec (see
+[Chain families](../reference/error-codes.md#chain-families)):
+
+| Family | Rows it reads |
+| --- | --- |
+| `Substrate` | The sidecar's: its beyond-head sentence, and a 500 with `unable to retrieve header and parent` |
+| `CosmosSDK` | The gateway's: its beyond-head sentence, a 500 with `is not available, lowest height` or `decoding bech32 failed`, and the 500s in which it hands on CometBFT's answer (a transaction search's query, a transaction index that is off, a validator set the node does not hold) |
+| `EVM` | nodeos's 400 `Unknown Block` (EOS and EOST serve nodeos on REST), and every row of the gateway's (CANTO's REST interface is the Cosmos gateway) |
+| `MultiversX` | A 500 with `transaction not found` |
+| `TON` | From v1.8.7, toncenter's 500s: a block the node does not hold (`CHAIN_BLOCK_NOT_FOUND`), a transaction it cannot locate (`CHAIN_TX_NOT_FOUND`), a message its destination refuses (`CHAIN_TX_REJECTED`) or the node already has (`CHAIN_TX_ALREADY_KNOWN`), and bytes that are no message (`USER_INVALID_PARAMS`). A write does not take them as the node's answer |
+| A chain with no family | Every row of the five families above. Its node software is not known, so no row is ruled out |
+
+- These rows read REST replies only, GraphQL's included. A JSON-RPC, Tendermint RPC or gRPC
+  reply never reaches them.
+- On a chain of any family, the five above included, a body in the words of a node
+  software its family does not run is read past these rows: by the family's own rows, then
+  by the rows every chain reads (the status). Only a chain with no
+  family reads every node software's rows. On a Substrate chain, for example, a 400 with
+  the gateway's beyond-head sentence or nodeos's `Unknown Block` is `USER_INVALID_REQUEST`
+  and not retried, a 404 with the gateway's beyond-head sentence is `NODE_DATA_NOT_HELD`,
+  and a 500 with `is not available, lowest height`, `decoding bech32 failed` or
+  `transaction not found` is `NODE_INTERNAL_ERROR`: retried, and counted against the node.
+- The order is: the family's own rows (such as Aptos's `mempool_is_full`), then a refused
+  Cosmos or Tron broadcast, read by its code (see
+  [Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals)), then
+  these rows, then the rows every chain reads: the statuses. A refused
+  broadcast whose log quotes one of these phrases keeps the refusal's code. On a `CosmosSDK`
+  chain the family's own rows open with the refused broadcast's code, so a refusal is read by
+  its code before Cosmos's `account sequence mismatch` or `insufficient fee` row reads its
+  log.
+
+Up to v1.7.2, every chain read the sidecar's, the gateway's, nodeos's and MultiversX's rows,
+whatever its family.
 
 ### Redirects
 
@@ -245,7 +288,7 @@ When the router answers a REST request itself, the body is one JSON object:
 | a method the path is not served with, `DELETE` included | `405`, with `Allow` naming the methods the path is served with | `REQUEST_REFUSED` |
 | `HEAD` of a path the chain serves with `GET` | the `GET`'s status and headers, with no body | none: the router sends the node a `GET` and returns its answer without the body. A path the chain's spec lists with a `HEAD` of its own is sent as a `HEAD` |
 | any method on a path the chain serves with no method | `400` | `REQUEST_REFUSED`, `This path is not served.` |
-| a request the router refuses for what it says: a body over the size limit, a header block over the read buffer, an API the chain's spec switches off, a path that cannot be read, a `router-select-provider` name the router has no node for, only one of the two cross-validation headers or a bad value, a `router-providers-block` that excludes every node that could serve the request | `400` | `REQUEST_REFUSED` |
+| a request the router refuses for what it says: a body over the size limit, a header block over the read buffer, an API the chain's spec switches off, a path that cannot be read (a broken `%` escape, a backslash, or a segment that is `.` or `..` only once it is cut at its first `;` or NUL, or only once it is decoded one more time; a plain `.` or `..` segment is resolved, not refused), a `router-select-provider` name the router has no node for, only one of the two cross-validation headers or a bad value, a `router-providers-block` that excludes every node that could serve the request | `400` | `REQUEST_REFUSED` |
 | the pinned node cannot be asked | `500` | `PROVIDER_UNAVAILABLE`, `The selected provider cannot be asked.` |
 | no node can serve the request: none is left in the pool, or every node is switched off or too far behind the chain tip | `503` | `NO_PROVIDERS`, `No provider can serve this request.` |
 | every node refused or dropped the connection, or no node gave an answer the router could pass back | `502` | `NO_PROVIDER_ANSWER`, `No provider answered this request.` |
