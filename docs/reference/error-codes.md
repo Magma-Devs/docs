@@ -92,6 +92,11 @@ account:
 1. **Tier 2 - chain-specific** matchers run first. They exist only where a chain's
    error has *different* retryability from the generic pattern (e.g. Solana `-32009`
    vs `-32007`, Bitcoin warmup, Starknet class errors).
+   On REST, a refused Cosmos or Tron broadcast is read by its code next, then the rows
+   in the words of the node software behind the family's REST interface (the Substrate
+   sidecar, the Cosmos gateway, nodeos, the MultiversX gateway and, from v1.8.7,
+   toncenter). A chain with no family reads all of them. See
+   [Rows in a node software's words](../interfaces/rest.md#rows-in-a-node-softwares-words).
 2. **Tier 1 - generic semantic** matchers are the fallback. They are split by
    transport (`jsonrpc` / `rest` / `grpc`), so an EVM chain never evaluates gRPC
    matchers, and the reverse.
@@ -131,7 +136,12 @@ question, read from the code's sub-category. Four groups have their own behaviou
   [Retry](../configuration/failover/retry.md#whats-retryable). The
   node that answered is not scored: a client polling for an unmined transaction gets
   not-found from every node, and scoring it would mark the whole fleet down for a
-  question none of them could answer.
+  question none of them could answer. A reply saying the record does not exist is
+  handled differently from one saying this node does not hold it: Solana's
+  `CHAIN_SOLANA_MISSING_LONG_TERM` (3302, `-32009`), and bitcoind's `-5` transaction and
+  block not-founds (3202, 3201). On a single read, those go to one more node only, and
+  then the node's reply is the answer. See
+  [How the router reads a JSON-RPC reply](../interfaces/jsonrpc.md#how-the-router-reads-a-json-rpc-reply).
 - **Rate limit** (`NODE_RATE_LIMITED`) → back off without marking the endpoint
   unhealthy (it is busy, not broken).
 - **User-input errors** (`USER_*`) are non-retryable but charge **normal CU**. The
@@ -204,8 +214,8 @@ matcher looks for.
 | 2006 | `NODE_SERVICE_UNAVAILABLE` | Node temporarily unavailable | Yes | HTTP 503 |
 | 2007 | `NODE_SYNCING` | Node is syncing/catching up | Yes | message match |
 | 2008 | `NODE_UNIMPLEMENTED` | Method not implemented on this node; another node may serve it | Yes | gRPC 12, HTTP 501 |
-| 2009 | `NODE_ENDPOINT_NOT_FOUND` | This node's front end does not route the path; another node may serve it | Yes | REST body says `endpoint not found`, `route not found` or `path not found`; a 404 named in a JSON-RPC or gRPC error message. A REST HTTP 404 is 2017 |
-| 2010 | `NODE_METHOD_NOT_ALLOWED` | HTTP method not allowed by this node; another node may serve it | Yes | HTTP 405, or body says `method not allowed` |
+| 2009 | `NODE_ENDPOINT_NOT_FOUND` | This node's front end does not route the path; another node may serve it | Yes | A 404 named in a JSON-RPC or gRPC error message. A REST HTTP 404 is 2017 |
+| 2010 | `NODE_METHOD_NOT_ALLOWED` | HTTP method not allowed by this node; another node may serve it | Yes | HTTP 405 |
 | 2011 | `NODE_LIMIT_EXCEEDED` | Request exceeds node limit (e.g. `eth_getLogs` range) | No | JSON-RPC -32005 |
 | 2012 | `NODE_RESOURCE_NOT_FOUND` | Resource not found at node level | Yes | JSON-RPC -32001 |
 | 2013 | `NODE_RESOURCE_UNAVAILABLE` | Resource exists but unavailable | Yes | JSON-RPC -32002 |
@@ -285,14 +295,36 @@ exist only where retryability differs from the generic pattern.
 | 3208 | `CHAIN_RESPONSE_TOO_LARGE` | Answer larger than the node serves in one reply, on every node alike (CometBFT genesis: use `genesis_chunked`) | No | Cosmos |
 
 Chain-specific Tier-2 ranges also exist for **Solana** (3300-3319), **Starknet**
-(3320-3339), **Bitcoin/UTXO** (3340-3359), and **NEAR** (3360-3379). See the
+(3320-3339), **Bitcoin/UTXO** (3340-3359), **NEAR** (3360-3379), and **Tron**
+(3380-3399). The Bitcoin/UTXO codes are listed below. See the
 [registry source](https://github.com/Magma-Devs/smart-router/blob/main/protocol/common/error_codes.go)
 for the full list. Most are non-retryable. The retryable exceptions are the Solana
-`CHAIN_SOLANA_LEDGER_JUMP`, `CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, and
-`CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`; the Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`,
-`CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and `CHAIN_STARKNET_UNEXPECTED_ERROR`; and the NEAR
+`CHAIN_SOLANA_MISSING_LONG_TERM` (`-32009`, asked of one more node only),
+`CHAIN_SOLANA_LEDGER_JUMP`,
+`CHAIN_SOLANA_BLOCK_STATUS_UNAVAILABLE`, `CHAIN_SOLANA_MIN_CONTEXT_SLOT_NOT_REACHED`, and, from
+v1.8.7, `CHAIN_SOLANA_EXCLUDED_FROM_INDEX`; the Starknet `CHAIN_STARKNET_BLOCK_NOT_FOUND`,
+`CHAIN_STARKNET_TX_HASH_NOT_FOUND`, and
+`CHAIN_STARKNET_UNEXPECTED_ERROR`; the Bitcoin `CHAIN_BITCOIN_INVALID_PARAMETER`,
+`CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY`, and `CHAIN_BITCOIN_TYPE_ERROR`; the NEAR
 block/chunk garbage-collection codes (`CHAIN_NEAR_UNKNOWN_BLOCK`, `CHAIN_NEAR_UNKNOWN_CHUNK`,
-`CHAIN_NEAR_NOT_SYNCED_YET`).
+`CHAIN_NEAR_NOT_SYNCED_YET`); and the Tron `CHAIN_TRON_BLOCK_HASH_NOT_HELD`.
+
+### Bitcoin/UTXO errors (3340-3359) {#bitcoin-utxo-errors-33403359}
+
+Bitcoin Core's own JSON-RPC error codes, on every chain of the `Bitcoin` family. bitcoind
+answers a JSON-RPC 1.0 request's error with HTTP 500. The router reads the code in the body,
+so each row gives the same verdict inside a 500 as inside a 200, and from v1.8.1 the same retry.
+
+| Code | Name | Description | Retryable | Chains |
+| --- | --- | --- | --- | --- |
+| 3341 | `CHAIN_BITCOIN_VERIFY_ERROR` | Transaction or block verification failed (Bitcoin -25) | No | Bitcoin/UTXO |
+| 3342 | `CHAIN_BITCOIN_VERIFY_REJECTED` | Transaction rejected by network rules (Bitcoin -26) | No | Bitcoin/UTXO |
+| 3343 | `CHAIN_BITCOIN_ALREADY_IN_CHAIN` | Transaction already confirmed (Bitcoin -27) | No | Bitcoin/UTXO |
+| 3344 | `CHAIN_BITCOIN_WALLET_INSUFFICIENT_FUNDS` | Wallet coin selection failed (Bitcoin -6). Not `CHAIN_INSUFFICIENT_FUNDS` (3003), a refused transaction | No | Bitcoin/UTXO |
+| 3345 | `CHAIN_BITCOIN_INVALID_PARAMETER` | Invalid parameter, or a parameter this node cannot serve (Bitcoin -8), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
+| 3346 | `CHAIN_BITCOIN_INVALID_ADDRESS_OR_KEY` | A key, address or object this node rejects or does not hold (Bitcoin -5), that no narrower row reads. Another provider is asked, and the endpoint is not blamed | Yes | Bitcoin/UTXO |
+| 3347 | `CHAIN_BITCOIN_DESERIALIZATION_ERROR` | Raw data in the request could not be decoded (Bitcoin -22): a transaction (`TX decode failed`), a PSBT, a block or a header. Every node decodes the same bytes alike, so the reply is the request's answer: the router does not retry it on another provider (inside bitcoind's 500, from v1.8.1), and the endpoint is not blamed | No | Bitcoin/UTXO |
+| 3348 | `CHAIN_BITCOIN_TYPE_ERROR` | A parameter of a JSON type the method does not take (Bitcoin -3). bitcoind versions disagree on some types, so another provider is asked, and the endpoint is not blamed. For example, `sendrawtransaction`'s second parameter was the boolean `allowhighfees` up to v0.18 and is the amount `maxfeerate` since v0.19 | Yes | Bitcoin/UTXO |
 
 ---
 
@@ -404,7 +436,7 @@ classification falls through to the transport-scoped Tier-1 matchers.
 
 | Family | Example chain ids |
 | --- | --- |
-| `EVM` | ETH1, SEP1, HOL1, ARBITRUM, POLYGON, BASE, OPTM, AVAX, BSC, BLAST, FTM250, SONIC, … |
+| `EVM` | ETH1, SEP1, HOL1, ARBITRUM, POLYGON, BASE, OPTM, AVAX, BSC, BLAST, FTM250, SONIC, CANTO, EOS, … |
 | `Solana` | SOLANA, SOLANAT, KOII, KOIIT |
 | `Bitcoin` | BTC, BTCT, LTC, LTCT, DOGE, DOGET, BCH, BCHT |
 | `CosmosSDK` | COSMOSHUB, LAVA, LAV1, AXELAR, EVMOS, OSMOSIS, JUN1, CELESTIA, … |
@@ -417,4 +449,6 @@ classification falls through to the transport-scoped Tier-1 matchers.
 | `TON` | TON, TONT |
 | `Tron` | TRX, TRXT |
 | `Cardano` | CARDANO, CARDANOT |
-| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1 |
+| `Substrate` | POLKADOT, KUSAMA, POLKADOTASSETHUB, KUSAMAASSETHUB, ACA, BITTENSOR, HYDRATION, … |
+| `MultiversX` | MULTIVERSX, MULTIVERSXAPI |
+| `Unknown` | sentinel - Tier-2 misses, falls through to Tier-1; on REST, every node software's rows run before Tier-1, after the broadcast-refusal rows |

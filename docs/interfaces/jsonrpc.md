@@ -44,7 +44,7 @@ instead of copied from your request.
 | A batch larger than `--max-batch-request-size` (default: no limit) | `429` | Code `429`, `Batch request size exceeded`, `id: 1` |
 | An empty batch, or a batch element whose `params` is not an array or an object | `500` | `-32000` with the reason |
 | XRP Ledger: `submit` or `submit_multisigned` inside a batch | `400` | `-32600` `Invalid Request`, asking you to send it as a single request |
-| A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, that no write in it needs | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
+| A batch that holds a write and a request that needs an add-on, such as `debug_traceTransaction`, unless every write in it needs that add-on too | `200` | `-32090` `REQUEST_REFUSED` for each request in it that has an `id`, asking you to send the write in its own request. See [Batches](#batches). |
 
 The full shape of these replies is under [Replies the router writes](#replies-the-router-writes).
 
@@ -56,6 +56,21 @@ The full shape of these replies is under [Replies the router writes](#replies-th
   asks one more node, and you get the null only when that node answers null too. That
   null is never cached. A tag such as `latest`, a batch, a write and a subscription get
   the null at once.
+- A node error that says the record you asked for does not exist gets the same treatment on
+  a single read. These errors are Solana's `-32009` (the slot was skipped, or is missing
+  from long-term storage), and on Bitcoin-family chains bitcoind's `-5` `No such mempool or
+  blockchain transaction`, `Transaction not in mempool`, `Block not found` and `Block hash
+  not found`. The router asks one more node. If that node also says not found, you get the
+  not-found reply as the node sent it, with `router-identified-node-error: true`, whether
+  its status was `200` or a `5xx`. If that node has the record, you get its answer. When
+  batch retries are on (`--disable-batch-request-retry=false`), a batch where every element
+  is such an error is also asked of one more node. Other errors about data a node does not
+  hold go to further nodes up to the retry limit, because another node may hold the data:
+  Solana's `-32007`, NEAR's `UNKNOWN_BLOCK` and `UNKNOWN_CHUNK`, Starknet's `24` and `29`,
+  bitcoind's other `-5` errors, and the `block not found` rows in the table below. Up to
+  v1.8.0, Solana's `-32009` from the first node was your answer, unless its status was a
+  `5xx`. That one, and with batch retries on a batch of bitcoind's not-founds, went on to
+  further nodes up to the retry limit.
 - A reply with neither `result` nor `error`, an empty body, or a body that is not a JSON
   object is a broken reply, and the router asks another node.
 - The router reads the HTTP status too. A `5xx` is never an answer, even when its body
@@ -161,9 +176,10 @@ node answered, or for a write (see [Writes](#writes)).
   element makes the reply an answer, a node whose reads succeeded can answer you even if
   its write failed. Check the result of every element.
 - A batch that holds a write and a request that needs an add-on, such as
-  `debug_traceTransaction`, that no write in it needs is refused, and nothing is sent.
-  You get a `200` with `Router-Write-Outcome: not_sent` and `-32090` (`REQUEST_REFUSED`)
-  for each request in it that has an `id`. Send the write in its own request.
+  `debug_traceTransaction`, is refused unless every write in it needs that add-on too,
+  and nothing is sent. You get a `200` with `Router-Write-Outcome: not_sent` and `-32090`
+  (`REQUEST_REFUSED`) for each request in it that has an `id`. Send each write in its own
+  request. Routers up to v1.8.0 send such a batch when a write in it needs that add-on.
 
 ## Writes
 
@@ -248,8 +264,16 @@ served like a `POST`.
   `1013` (`upstream subscription lost`), so you can reconnect and subscribe again. An
   error the node sends on the subscription also ends it, with no restore, and the
   WebSocket stays open.
-- **Over HTTP**, a subscribe method is not refused. It goes to one node like a read, and
-  the node's reply reaches you as is, without a retry.
+- **Over HTTP**, a subscribe or unsubscribe method is refused, and no node is called. That
+  includes a batch that holds one. The reply is `400`, the router's code `-32090`, and
+  `REQUEST_REFUSED` in `error.data.router_error`. The `guid` is in `error.data` and in
+  `Router-Guid`. A single request keeps your `id` and gets `Subscriptions are served over
+  WebSocket only: open a WebSocket connection to subscribe or unsubscribe.` A batch is
+  refused whole: nothing in it is sent, and you get one error object, not an array, under
+  `id: null`. When the batch also holds a write, the object carries
+  `error.data.write_outcome: "not_sent"`, and `Router-Write-Outcome` lists one value per
+  request in the batch's order: `not_sent` for each write and `-` for anything else. Up to
+  v1.8.0 the request went to one node like a read, and that node's reply reached you.
 
 | Limit | Default | When it is reached |
 | --- | --- | --- |
@@ -271,6 +295,7 @@ served like a `POST`.
 | No node accepted a write, and one may have received it | `200` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32096,"message":"Status unknown - this transaction may have been broadcast. Look up <hash> before signing anything new.","data":{"router_error":"OUTCOME_UNKNOWN","write_outcome":"unknown","tx_hash":"<hash>","guid":"<guid>"}}}`. Without a hash, `tx_hash` is left out and the message tells you to look the transaction up by the hash of your signed bytes. |
 | No copy of a write left the router | `200` | The same shape, with code `-32093`, `-32092`, `-32091` or `-32090`, `router_error` `NO_PROVIDER_ANSWER`, `NO_PROVIDERS`, `PROVIDER_UNAVAILABLE` or `REQUEST_REFUSED`, `write_outcome` `not_sent`, and a message that ends with `this transaction was not sent.` |
 | [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node this router does not have | `400` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"Selected provider is not configured","data":{"guid":"<guid>","error":"Selected provider is not configured"}}}`. On a write it also carries `Router-Write-Outcome: not_sent`. |
+| [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names a node the router cannot use for the request: a backup, a blocked or busy node, or one that does not serve the request | `500` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32091,"message":"The selected provider cannot be asked.","data":{"guid":"<guid>","router_error":"PROVIDER_UNAVAILABLE"}}}`. On a write the reply is the `not_sent` one above. |
 | Any other refusal or router failure | `500` | `{"jsonrpc":"2.0","id":<your id>,"error":{"code":-32000,"message":"<reason>","data":{"guid":"<guid>","error":"<reason>"}}}`. A URL or IP address in `<reason>` reads `[address]`. |
 | Over the WebSocket: a message over the rate limit | - | Code `429`, `Too Many Requests`, with your `id` |
 | Over the WebSocket: unsubscribing an id that is not yours | - | `-32603` `Internal error`, data `subscription not found`, with your `id` |
