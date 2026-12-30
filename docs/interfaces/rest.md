@@ -89,6 +89,11 @@ chain with no family. Aptos's `mempool_is_full` is read on `Aptos` chains only.
 | 500 answering a transaction search by events with the node's reason the query could not be read: it is too long, does not parse or compile, or names a `tx.hash` that is not hex (CometBFT through the Cosmos gateway; `CosmosSDK` and `EVM` chains) | `USER_INVALID_PARAMS` (4003) | No | No |
 | 500 with `transaction indexing is disabled`, `the TxIndexer.Get method is not supported` or `the TxIndexer.Search method is not supported` (CometBFT through the Cosmos gateway, the node's transaction index is off; `CosmosSDK` and `EVM` chains) | `NODE_METHOD_NOT_SUPPORTED` (2002) | Yes | No |
 | 500 with `could not find validator set for height #<N>` (CometBFT through the Cosmos gateway, the node does not hold that height's validator set; `CosmosSDK` and `EVM` chains) | `CHAIN_DATA_NOT_AVAILABLE` (3205) | Yes | No |
+| 500 whose `error` starts with `LITE_SERVER_<code>: cannot find block <block>: ` and then `ltdb: block not found`, `lt not in db`, `ts not in db` or `seqno not in db`, as in `LITE_SERVER_NOTREADY: cannot find block (-1,8000000000000000) seqno=999999999: ltdb: block not found`, also after `getTransactions`' `cannot compute block with specified transaction: ` (toncenter, a block the node does not hold; `TON` chains) | `CHAIN_BLOCK_NOT_FOUND` (3201) | Yes | No |
+| 500 whose `error` is `LITE_SERVER_<code>: cannot locate transaction in block with specified logical time` (toncenter's `getTransactions`, for a logical time and an account that name no transaction; `TON` chains) | `CHAIN_TX_NOT_FOUND` (3202) | Yes | No |
+| 500 whose `error` starts with `LITE_SERVER_<code>: cannot apply external message to current state : inbound external message rejected by `, or is `LITE_SERVER_<code>: cannot apply external message to current state : Failed to unpack account state` (toncenter, a message its destination does not accept: a stale seqno, an expired message, a bad signature, an account with no contract; `TON` chains) | `CHAIN_TX_REJECTED` (3014) | No | No |
+| 500 whose `error` is `LITE_SERVER_<code>: cannot send external message : duplicate message` (toncenter, a message the node was sent a moment ago; `TON` chains) | `CHAIN_TX_ALREADY_KNOWN` (3007) | No | No |
+| 500 whose `error` starts with `INVALID_BAG_OF_CELLS: `, or is `Failed to unpack Message` (toncenter, bytes that are no message; `TON` chains) | `USER_INVALID_PARAMS` (4003) | No | No |
 | 507 with `error_code` `mempool_is_full` (Aptos, transaction submit; `Aptos` chains) | `CHAIN_MEMPOOL_FULL` (3009) | No | No |
 | **404** | `NODE_DATA_NOT_HELD` (2017) | **Yes** | No |
 | **401, 402, 403**, whatever the body | `NODE_ACCESS_DENIED` (2018) | **Yes** | No |
@@ -117,6 +122,14 @@ Every 5xx also lowers the node's availability score, which the router ranks node
 even on a row where it does not count against the node. Two replies are the exception: a
 500 with a JSON body that the router reads as not the node's fault, such as the 500 rows
 above on the chains that read them, and Aptos's `mempool_is_full`.
+
+The toncenter rows are read from v1.8.7. They read the start of the `error` text in
+toncenter's body, `{"ok":false,"error":"<text>","code":500}` (`{"error":"<text>"}` on
+`/v3`), letter case included. A write does not take one of them as the node's answer, because a wallet refuses
+a message that already ran with the same text as one that never did. So when no node
+accepts a write, the caller gets the router's `500` with `OUTCOME_UNKNOWN` (see
+[What the caller gets on REST](../configuration/failover/backup.md#on-rest)). Up to v1.8.6,
+each of these 500s is `NODE_INTERNAL_ERROR` and counts against the node.
 
 ### Rows in a node software's words
 
