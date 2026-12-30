@@ -767,7 +767,7 @@ outcome:
 
 | Metric | Type | Labels | Description |
 | --- | --- | --- | --- |
-| `smartrouter_csm_sticky_claims_total` | Counter | `spec`, `apiInterface`, `outcome` | Claim resolutions. `outcome`: `local_hit` (answered from this replica's confirmed claim), `adopted` (routed by a live claim read from the shared registry rather than one held in memory; usually a peer's, see below), `claimed` (this replica made the claim), `lost_race` (a peer's claim naming a different upstream won), `error` (the claim could not be read or written, so the request failed), `no_candidate` (this replica had no upstream to offer), `invalidated` (a claim was dropped because its upstream could not serve here). |
+| `smartrouter_csm_sticky_claims_total` | Counter | `spec`, `apiInterface`, `outcome` | Claim resolutions. `outcome`: `local_hit` (answered from this replica's confirmed claim), `confirmed` (the same, after this replica read the registry again and found the claim unchanged: at most one per session every 5 seconds), `adopted` (routed by a live claim read from the shared registry rather than one held in memory; usually a peer's, see below), `claimed` (this replica made the claim), `lost_race` (a peer's claim naming a different upstream won), `moved` (the claim's upstream was gone or down, so this replica moved the session to another one for every replica), `error` (the claim could not be read or written, so the request failed), `no_candidate` (this replica had no primary upstream to offer), `invalidated` (the request failed because the claim's upstream could not serve here and the claim was not moved). `confirmed` and `moved` do not exist up to v1.8.7. |
 
 A session that crossed replicas shows up as `adopted`. The `Router-Provider-Address` reply
 header looks the same whether a replica used its own claim or a peer's. But `adopted` alone
@@ -784,7 +784,7 @@ the debug server (`--debug-address`). It returns one row per endpoint:
 [{"ChainID": "ETH1", "ApiInterface": "jsonrpc", "PodID": "eth-router-7d9f8b6c5-x2kqp/3fa9c1d2",
   "SharedSticky": true,
   "Outcomes": {"local_hit": 1, "adopted": 1, "claimed": 0, "lost_race": 0,
-               "error": 0, "no_candidate": 0, "invalidated": 0}}]
+               "error": 0, "no_candidate": 0, "invalidated": 0, "confirmed": 0, "moved": 0}}]
 ```
 
 `SharedSticky` is `false` on a router without `--shared-state` and a cache backend, where every

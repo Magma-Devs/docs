@@ -264,10 +264,12 @@ A [sticky](#sticky-sessions) request behaves like `router-select-provider` alone
 A [sticky session](../sticky-sessions.md) binds a session to a **primary**. Backups are never bound. A sticky request is answered by its node or fails with that node's error. It is never retried or hedged on another node, in either tier.
 
 - When the bound primary answers with an error, or is busy (no free session or connection), the request fails. The session keeps its node.
-- When the bound primary is blocked, the next request binds the session to another primary. With `--shared-state` this works differently, see below.
+- When the bound primary is removed from the config or blocked, the next request binds the session to another primary, and the session stays there. With `--shared-state`, every router pod follows.
+- With `--shared-state`, a session also leaves a primary that is down before that primary is blocked: after three requests in a row failed on one pod and the primary's last health poll failed too. See [When the session's node is gone or down](../sticky-sessions.md#when-the-sessions-node-is-gone-or-down).
 - When no primary is left, sticky requests are served by the backups **without** a binding. Two calls in the same session can land on different backups.
-- With `--shared-state`, a binding shared across router pods is kept even when its primary is down, and requests in that session fail with `Selected provider not available` until the binding expires, about two epochs after it was made. Requests without the sticky header, and new sessions, are served by the other primaries or the backups in the meantime.
-- After the primaries recover, the next sticky request is bound to a primary again. It may be a different one from before.
+- After the primaries recover, the next sticky request is bound to a primary again. With `--shared-state` it is the same one as before, if that primary is back before the binding expires. Otherwise it may be a different one.
+
+Up to v1.8.7, a binding shared with `--shared-state` is kept even when its primary is removed or down: requests in that session fail with `PROVIDER_UNAVAILABLE` (the log line, and a gRPC client, say `Selected provider not available`) until the binding expires, about two epochs after it was made. The same happens while the [cache sidecar](../../deployment/cache/index.md) is on v1.8.7 or earlier.
 
 ### WebSocket and gRPC subscriptions
 

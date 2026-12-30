@@ -69,7 +69,7 @@ curl -X POST http://127.0.0.1:3360 \
 3. Later requests with the same id go to that node, on any replica.
 4. The choice is claimed **first-writer-wins**. If two replicas pick at the same moment, one write wins and the other replica adopts it, so the replicas do not disagree.
 
-A session's choice lasts about two router epochs (30 minutes at the default `--epoch-duration`). After that, the next request picks a node again.
+A session's choice lasts about two router epochs (30 minutes at the default `--epoch-duration`). After that, the next request picks a node again. A session leaves its node earlier only when that node is gone or down (see [When the session's node is gone or down](#when-the-sessions-node-is-gone-or-down)).
 
 ### A method the session's node has no URL for
 
@@ -115,9 +115,36 @@ While the routers roll, a replica still on the older release does not read `rout
 
 ## What happens when the session cannot be honoured
 
-The guarantee is **route to the session's node, or fail**. The router never quietly serves the request from a different node. A silent switch to another node is the problem this feature exists to remove, so the router does not do it, even when another node could answer. There are two exceptions: within one replica, a node taken out of rotation by health checks is replaced (see below), and a request for a method the session's node has no URL for is served by another node (see [above](#a-method-the-sessions-node-has-no-url-for)).
+The guarantee is **route to the session's node, or fail**. While that node is up, the router never quietly serves the session from a different one, even when another node could answer. A silent switch to another node is the problem this feature exists to remove. There are two exceptions: a session whose node is gone or down moves to another node (see [below](#when-the-sessions-node-is-gone-or-down)), and a request for a method the session's node has no URL for is served by another node (see [above](#a-method-the-sessions-node-has-no-url-for)).
 
-A request fails if the session's node cannot serve it (it is busy, or too far behind the chain head), or if the cache backend that holds the session's choice is unreachable. A node taken out of rotation by health checks is replaced: within one replica, the session moves to a new node. With `--shared-state`, requests fail until the node is back or the session's choice expires.
+A request fails, and the session keeps its node, when:
+
+- the node answers with an error. The request is not sent to a second node, because it may be a write;
+- the node is busy, or too far behind the chain head for the request.
+
+A request also fails when the cache backend that holds the session's choice is unreachable, unless this replica already holds the choice in memory.
+
+### When the session's node is gone or down
+
+The session moves to another primary node and stays there, even after the first node returns. This is what makes a session move:
+
+| The session's node | One replica, no `--shared-state` | With `--shared-state` |
+|---|---|---|
+| is removed from the config, is blocked, or has no URL in rotation for the request | Moves | Moves, on every replica |
+| is **down**: three requests in a row failed on one replica, and the node's last health poll failed too | Stays, until the node's URLs leave rotation after `--bench-after` failures in a row (default `50`) | Moves, on every replica |
+| is busy, behind the chain head, or rate-limited | Stays | Stays |
+
+A request the router refuses because the node is too far behind counts as one of the three failures once the node has stopped answering. A node that lags and still answers keeps its sessions.
+
+With `--shared-state`, the replica that finds the node gone or down moves the session for the whole fleet. The other replicas follow within about 5 seconds.
+
+What your client sees:
+
+- **Removing a node from the config costs no failed request.** A node that goes down costs a few on each replica that serves the session: its requests there fail until three in a row have failed and the node's last health poll has failed too, or until that replica reads that another replica moved the session, within about 5 seconds.
+- **The new node may not agree with the old one.** It can be a few blocks behind, and it does not have state that lives on one node, such as an `eth_newFilter` id. When `Router-Provider-Address` changes during a sequence, start the sequence again: read the head again, or create the filter again.
+- **With no other primary to move to, the backups serve the session**, without a choice. Two calls can then be answered by different nodes. If the session's own node comes back before the choice expires, the session returns to it.
+
+Routers up to v1.8.7 do otherwise. With `--shared-state`, every request of such a session fails until the node is back or the session's choice expires. With the [cache sidecar](../deployment/cache/index.md), this also holds while the sidecar is on v1.8.7 or earlier, so upgrade the sidecar as well as the routers. The [Redis / Valkey backend](../deployment/cache/redis.md) needs only the routers.
 
 !!! info "Requests without the header are never affected"
     This applies only to traffic that carries `router-stickiness`. All other traffic is served as usual.
@@ -134,24 +161,26 @@ A request fails if the session's node cannot serve it (it is busy, or too far be
 
 ## Trade-offs
 
-- **Availability**: the guarantee is fail-closed, so a request fails rather than being served by another node. Traffic without the header is unaffected.
+- **Availability**: the guarantee is fail-closed, so a request fails rather than being served by another node. With `--shared-state`, a session whose node goes down loses a few requests before it moves. Without it, the session stays on that node until the node's URLs leave rotation. Traffic without the header is unaffected.
 - **Node selection**: a session stays on the node chosen first, even if another becomes a better choice during the session. The router makes the choice again about every two epochs.
-- **Latency**: the first request for a session on each replica needs one lookup in the cache backend. Later requests are answered from that replica's own memory.
+- **Latency**: the first request for a session on each replica needs one lookup in the cache backend. Later requests are answered from that replica's own memory, with one more lookup every 5 seconds while the session is active.
 
 ## Observability
 
 | Metric | Meaning |
 |---|---|
 | `smartrouter_csm_sticky_claims_total{outcome="local_hit"}` | answered from this replica's own memory, with no round trip. This is the steady state |
+| `{outcome="confirmed"}` | answered from this replica's own memory, after a lookup found the choice unchanged. At most one per session every 5 seconds |
 | `{outcome="adopted"}` | used a choice another replica made. **Zero across a multi-replica fleet means replicas are not sharing.** Check the cache backend and `--shared-state` |
 | `{outcome="claimed"}` | this replica made the choice |
 | `{outcome="lost_race"}` | chose at the same moment as another replica and adopted the winning choice |
+| `{outcome="moved"}` | the session's node was gone or down, so this replica moved the session to another node. **A rise means sessions are leaving a node** |
 | `{outcome="error"}` | the cache backend could not be reached, so the request failed |
-| `{outcome="no_candidate"}` | no upstream was available to choose from. This is a pool problem, not a cache problem |
-| `{outcome="invalidated"}` | a stored choice was dropped because its node could not serve |
+| `{outcome="no_candidate"}` | no primary was available to choose from, so a backup serves the request if there is one. This is a pool problem, not a cache problem |
+| `{outcome="invalidated"}` | the request failed because the session's node could not serve it and the session could not be moved. A steady rise usually means the cache sidecar is on v1.8.7 or earlier |
 | `smartrouter_csm_sticky_sessions` | live session choices held by this replica |
 
-`error`, `no_candidate` and `invalidated` are the series that rise when something is wrong. An alert on `error` alone shows healthy while sticky requests fail for the other two reasons.
+`error`, `no_candidate`, `invalidated` and `moved` are the series that rise when something is wrong. An alert on `error` alone shows healthy while sticky requests fail for another reason. `confirmed` and `moved` do not exist on routers up to v1.8.7.
 
 See the [Metrics reference](../reference/metrics.md#smart-router-metrics) for labels and types.
 

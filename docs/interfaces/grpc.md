@@ -489,7 +489,7 @@ IP address in one is written `[address]`.
 | --- | --- |
 | `No pairings available.` | No node can take the request. |
 | `No Providers For Addon` | The method needs an add-on that no node serves. |
-| `Selected provider not available` | `router-select-provider`, or with `--shared-state` a sticky session's binding, names a node the router cannot use for the request: a blocked node, or one that does not serve the request. Up to v1.8.5, also a backup. |
+| `Selected provider not available` | `router-select-provider` names a node the router cannot use for the request: a blocked node, or one that does not serve the request. Up to v1.8.5, also a backup. With `--shared-state`, a sticky session's binding can cause it too, on a router or cache sidecar up to v1.8.7 (later ones [move the session](../configuration/sticky-sessions.md#when-the-sessions-node-is-gone-or-down)). |
 | `Selected provider name matches more than one provider` | The pinned name matches two nodes whose names differ only in letter case, and is spelled like neither. |
 | `Selected provider cannot be retried` | The pinned node is busy, or the request's own `router-providers-block` names it. |
 | `Sticky session provider cannot be retried` | The sticky session's node already failed this request, or the request's own `router-providers-block` names it. |
