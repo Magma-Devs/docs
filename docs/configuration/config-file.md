@@ -293,7 +293,7 @@ upstream may not compress at all.
   [Upstream response headers](../api/directives.md#upstream-response-headers).
 - A gzip reply that inflates past 128 MiB, or past 1 MiB under a status of `400` or more, is
   not served, and the router asks another node. A `429` past the limit goes back without its
-  body when no other node answers. Up to v1.8.4 a reply under a status below `400` had no limit.
+  body when no other node answers. Up to v1.8.4 a reply under a status below `400` had no limit, and up to v1.8.1 no gzip reply had one.
 
 ### `grpc-config` - gRPC descriptors
 

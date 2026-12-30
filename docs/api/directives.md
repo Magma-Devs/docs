@@ -311,11 +311,12 @@ An answer under any status but a `2xx` that a node sends in a content coding (`g
 1 MiB across its codings. It goes back decoded, without a `Content-Encoding`, whatever coding
 the node sent it in. A coding name the router does not know, on a body that is JSON as it
 came, is read as no coding. Routers v1.8.2 and v1.8.3 decode only a `5xx` or a `429` this way,
-and not a `501` on REST and GraphQL.
+and not a `501` on REST and GraphQL. Up to v1.8.1 the router decodes only a lone `gzip`,
+with no limit, and reads any other coding as it came.
 
-The router cannot check such an answer when it cannot decode it, so it never forwards one: a
-coding it does not decode, a body that does not decode as its `Content-Encoding` says, or one
-whose decode runs past 1 MiB. A `429` goes back as the node's `429`, with its `Retry-After`
+The router cannot check such an answer when it cannot decode it, so from v1.8.2 it never
+forwards one: a coding it does not decode, a body that does not decode as its
+`Content-Encoding` says, or one whose decode runs past 1 MiB. A `429` goes back as the node's `429`, with its `Retry-After`
 and no body. Any other status counts as no answer: the router tries another node, and answers
 `502` with its own `NO_PROVIDER_ANSWER` error when none answers (on GraphQL, `500` for a `4xx`
 or a `501`). A write that every node answered this way gets `OUTCOME_UNKNOWN`, because it may

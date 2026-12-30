@@ -98,9 +98,12 @@ skips it for the rest of this relay, and for later relays, until the hold-off ex
 - **Any answer clears it.** Once the node answers a request, with a success or a real
   error, its hold-off and strike count are cleared.
 - **You still get an answer.** If every candidate is held off, the router uses the one
-  whose hold-off expires soonest. The router never creates its own `429` for the client,
-  and never writes its own `Retry-After`: a node's answer that goes back to the client
-  carries the node's own `Retry-After` as it came, never the hold-off the router computed.
+  whose hold-off expires soonest. A hold-off never makes the router answer with its own
+  `429`, and the router never writes its own `Retry-After`: a node's answer that goes
+  back to the client carries the node's own `Retry-After` as it came, never the hold-off
+  the router computed. The router's own `429` comes only when every node it asked was
+  rate limiting and none sent an answer it can pass on (JSON-RPC and Tendermint RPC,
+  from v1.8.1).
   A `router-select-provider` pin and existing sticky
   sessions bypass the hold-off, because an explicit request takes priority.
 
