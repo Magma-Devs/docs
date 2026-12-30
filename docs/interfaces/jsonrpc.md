@@ -36,7 +36,8 @@ The router answers these without calling a node. Each reply is the router's own 
 object (see [Replies the router writes](#replies-the-router-writes)): code `-32090`
 (`REQUEST_REFUSED`) and one sentence, except where the table names another code. A single
 request keeps your `id`. A batch, a body that is not JSON and a request with no `id` get
-`id: null`.
+`id: null`, except a batch that holds a write and a request that needs an add-on: it gets
+one error for each request in it that has an `id`, under that `id`.
 
 | Request | Status | Sentence |
 | --- | --- | --- |
@@ -328,11 +329,11 @@ body is a JSON-RPC error object with the router's own code:
 | --- | --- | --- | --- |
 | `-32090` | `REQUEST_REFUSED` | `400`, `405` or `415` | The router refused the request before calling a node. See [Requests the router answers itself](#requests-the-router-answers-itself). |
 | `-32091` | `PROVIDER_UNAVAILABLE` | `500` | The node [`router-select-provider`](../api/directives.md#pin-to-a-specific-node) names cannot be asked: it is blocked or busy, or does not serve the request (`The selected provider cannot be asked.`). Also when the request's [`router-providers-block`](../api/directives.md#steer-node-selection) excludes every node it could go to (`No provider this request could be sent to can be asked.`). |
-| `-32092` | `NO_PROVIDERS` | `503` | No node can serve the request: none is left in the pool, every node is switched off or too far behind, or no node declares the add-on it needs (`No provider can serve this request.`). Also when too few nodes can serve it to [cross-validate](../configuration/failover/cross-validation.md) it. |
+| `-32092` | `NO_PROVIDERS` | `503` | No node can serve the request: none is left in the pool, every node is switched off or too far behind, or no node declares the add-on it needs (`No provider can serve this request.`). Also when too few nodes can serve it to [cross-validate](../configuration/failover/cross-validation.md) it (`Not enough providers can serve this request to cross-validate it.`). |
 | `-32093` | `NO_PROVIDER_ANSWER` | `502` | Every node asked refused or dropped the connection, or no node gave an answer the router could pass back (`No provider answered this request.`). Also when the nodes ran out after one was asked. |
 | `-32093` | `NO_PROVIDER_ANSWER` | `504` | No node answered in time (`No provider answered this request within <timeout>.`). |
 | `-32093` | `NO_PROVIDER_ANSWER` | `429` | Every node asked was rate limiting, and none sent an answer to pass on (`Every provider asked is rate-limiting requests: try again later.`). |
-| `-32093` | `NO_PROVIDER_ANSWER` | the request's status, `500` when it has none | Cross-validation: the nodes did not agree (`The providers did not agree on an answer.`), or too few answered. |
+| `-32093` | `NO_PROVIDER_ANSWER` | the request's status, `500` when it has none | Cross-validation: the nodes did not agree (`The providers did not agree on an answer.`), or too few answered (`Too few providers answered to cross-validate this request.`). |
 | `-32094` | `ROUTER_FAULT` | `500` | The router failed in a way it did not expect (`The router could not complete this request.`). |
 | `-32096` | `OUTCOME_UNKNOWN` | `200` | A write that no node accepted and that may have run. See below. |
 
