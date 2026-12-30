@@ -66,7 +66,7 @@ See [RPC Node selection](../configuration/projects/selection-policies.md).
 | `--max-sessions-per-provider` | `1000` | Max concurrent sessions per node. |
 | `--maximum-streams-per-connection` | `100` | Max parallel streams over a single gRPC connection. |
 | `--disable-batch-request-retry` | `true` | Don't retry, fail over, or hedge JSON-RPC batch requests. A batch can carry a write. See [Batch requests](../configuration/failover/retry.md#batch-requests). |
-| `--batch-node-error-on-any` | `false` | Treat a batch as a node error if **any** sub-request fails, instead of only when **all** fail. |
+| `--batch-node-error-on-any` | `true` | Treat a batch as a node error if **any** sub-request fails, read by its worst failed sub-request. Set it to `false` to treat a batch as one only when **all** fail, the default up to v1.8.0. A batch that holds a write is a node error only when all fail, under either value. From v1.8.1, either way, a batch with a failed sub-request is never cached and carries `router-identified-node-error: true` (one exception: see [Batches](../interfaces/jsonrpc.md#batches)). |
 | `--max-batch-request-size` | `0` | Max requests per JSON-RPC batch (`0` = unlimited). |
 
 See [Failover & retry](../configuration/failover/index.md).

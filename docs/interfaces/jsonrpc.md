@@ -193,12 +193,23 @@ node answered, or for a write (see [Writes](#writes)).
 - A failed batch is not retried on another node, unless every attempt was rate limited.
   This is the default of `--disable-batch-request-retry`. See
   [Batch requests](../configuration/failover/retry.md#batch-requests).
-- A batch counts as a node error only when no element succeeded, so one successful
-  element makes the whole reply an answer. With `--batch-node-error-on-any`, any failed
-  element makes the batch a node error.
-- The router reads the messages of the failed elements, not their codes, so only the
-  message rows of the table apply to a batch. The one exception: when every element is a
-  rate limit, read by its own code and message, the batch is a rate limit.
+- By default, a batch counts as a node error when any element failed, even if the others
+  succeeded (`--batch-node-error-on-any`, `true` from v1.8.1). The router reads each element
+  as it reads a reply sent alone, by its code and its message, and the worst failed element
+  decides how the batch counts: a node that refused the router (`401`, `402` or `403`) is
+  the worst, then a rate limit, then a node fault. A batch that holds a write counts as a
+  node error only when no element succeeded.
+- With `--batch-node-error-on-any false`, the default up to v1.8.0, a batch counts as a
+  node error only when no element succeeded, so one successful element makes the whole
+  reply an answer. The router then reads the messages of the failed elements, not their
+  codes, so only the message rows of the table apply to a batch. Under either value, when
+  every element is a rate limit, read by its own code and message, the batch is a rate
+  limit.
+- From v1.8.1, under either value, a batch with a failed element carries
+  `router-identified-node-error: true`, and it is never cached or served from the cache,
+  so a repeat of it reaches a node. On Tendermint RPC, an `abci_query` element whose
+  `response.code` is not `0` is the application's answer: it keeps the batch out of the
+  cache, but does not by itself add the header.
 - A batch that contains a write is sent like a write, to several nodes at once, and is
   never sent again, even when every attempt was rate limited. Because one successful
   element makes the reply an answer, a node whose reads succeeded can answer you even if
