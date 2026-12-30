@@ -219,13 +219,14 @@ The router verifies each URL when it loads a provider, and again at each full ve
 - A node that does not know the method costs it nothing: its list already keeps that method off it.
 - A result that says nothing about the node is not taken: the other URL could not be reached, timed out, or answered with an HTTP error such as a gateway's `503`. Nor is any result from a URL that failed its own chain check. The URL is then asked the check itself.
 
-Every URL is asked its own chain check (`eth_chainId` on Ethereum, `network` on Bitcoin, `genesis` on CometBFT chains), whatever its list, and a URL on another chain is refused. A URL whose node does not know the chain check's method passes only when another URL of its entry passed that check in the same pass. Otherwise it is refused, because its chain cannot be verified.
+Every URL is asked its own chain check (such as `eth_chainId` on Ethereum, `getblockhash` for a fixed block on Bitcoin, or `status` on CometBFT chains), whatever its list, and a URL on another chain is refused. A URL whose node does not know the chain check's method passes only when another URL of its entry passed that check in the same pass. Otherwise it is refused, because its chain cannot be verified.
 
 When the router asks a URL a check its list leaves out:
 
 - **The node does not know the method** (JSON-RPC `-32601`, gRPC `UNIMPLEMENTED`, HTTP `501`): the URL stays in rotation for its listed methods, and the check is reported as a warning, not a failure. The chain check is the exception above.
-- **A wrong value** refuses the URL.
-- **An answer that decides nothing** (a timeout, an HTTP error status, an error reply that is not method-unknown): when the router loads the provider, it holds the URL out of rotation, with [`rpc_endpoint_url_out_of_rotation`](../reference/metrics.md) `reason="verification-inconclusive"`. The URL is lent only as a route's last URL, and its replies are never cached. At a later pass the URL keeps the state it had: in rotation, held or refused. Either way the check is asked again on the verification backoff.
+- **A wrong value**, or a `401` or `403`, refuses the URL.
+- **A rate limit** (`429`) neither refuses nor holds the URL. The check is asked again later.
+- **An answer that decides nothing** (a timeout, any other HTTP error status, an error reply that is not method-unknown): when the router loads the provider, it holds the URL out of rotation, with [`rpc_endpoint_url_out_of_rotation`](../reference/metrics.md) `reason="verification-inconclusive"`. The URL is lent only as a route's last URL, and its replies are never cached. At a later pass the URL keeps the state it had: in rotation, held or refused. Either way the check is asked again on the verification backoff.
 
 A URL whose list leaves out the head method (`eth_blockNumber` on Ethereum) is not polled for its head while another URL of its entry reads it. The provider's head comes from that URL, and the URL shows `rpc_endpoint_url_block_tracking` `0` and has no `rpc_endpoint_url_latest_block` series. When every URL of the entry leaves the head method out, the first of them in the config is polled for the rest.
 
