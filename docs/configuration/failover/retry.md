@@ -105,6 +105,13 @@ skips it for the rest of this relay, and for later relays, until the hold-off ex
 The same hold-off also covers spec re-verification, recovery probes and WebSocket
 subscriptions, so a rate-limited node is not re-probed on a fixed schedule either.
 
+A spec check that a rate limit answered decides nothing about the node, and neither does one
+that met a `5xx`, a timeout or a transport failure. At re-verification such a check changes
+nothing: a url in rotation stays in rotation, a held url stays held, and the check runs again
+on its retry schedule. While a chain is dark (`smartrouter_endpoint_serving_tier` reads `0`),
+its upstreams are re-verified from 2 seconds, doubling up to 3 minutes. See
+[Checks that decide nothing](../../reference/metrics.md#checks-that-decide-nothing).
+
 ## Pinning to one node
 
 The `router-select-provider` header is strict by default: the selected node's answer, including an error, returns without retries or hedges. Set `router-select-provider-allow-retry: true` to allow another node after failure. Sticky sessions remain strict. See [Directives](../../api/directives.md).
