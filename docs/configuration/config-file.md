@@ -187,7 +187,7 @@ from ordinary traffic, or a transaction-submit service your spec defines as an a
 ```yaml
     node-urls:
       - url: "https://eth-node.example.com"
-      - url: "https://eth-node.example.com:8551"  # the same node's second RPC port, kept for calls
+      - url: "https://eth-node.example.com:8645"  # the same node's second RPC port, kept for calls
         methods: ["eth_call", "eth_estimateGas"]
 ```
 
