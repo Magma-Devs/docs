@@ -9,7 +9,7 @@ Directives are request headers that change how Smart Router handles one request.
 
 You send them as HTTP headers, or as call metadata on a gRPC listener ([Over gRPC](#over-grpc)).
 
-The `router-*` and `Router-*` header names on this page are available from v1.7.0. The strict pin and `router-select-provider-allow-retry` are from v1.7.1.
+The `router-*` and `Router-*` header names on this page are available from v1.7.0. The strict pin and `router-select-provider-allow-retry` are from v1.7.1. `router-cross-validation-groups` is from v1.8.1.
 
 ## Request headers at a glance
 
@@ -23,6 +23,7 @@ The `router-*` and `Router-*` header names on this page are available from v1.7.
 | `router-force-cache-refresh` | [Bypass the cache](#force-a-cache-refresh) and refresh the entry. |
 | `router-relay-timeout` | [Override the per-attempt timeout](#override-the-per-attempt-timeout) (Go duration). |
 | `router-cross-validation-max-participants` + `router-cross-validation-agreement-threshold` | [Request cross-validation](#request-cross-validation). |
+| `router-cross-validation-groups` | [Limit cross-validation](#limit-cross-validation-to-some-groups) to the nodes of the named groups (comma-separated `group-label` names). |
 | `router-debug-relay` | [Verbose per-attempt logging](#enable-debug-logging-for-one-request) for this request. |
 
 Each header has its own section below. The router sends metadata back in [response headers](#response-headers).
@@ -199,6 +200,20 @@ These headers send this request to `max-participants` nodes in parallel. The rou
 
 **When to use:** reads that must be correct (`eth_getLogs`, `debug_*`, `eth_call` at a fixed block), where one lying node is not acceptable. It multiplies upstream cost, so pair it with caching.
 
+### Limit cross-validation to some groups
+
+```
+router-cross-validation-max-participants: 2
+router-cross-validation-agreement-threshold: 2
+router-cross-validation-groups: external
+```
+
+`router-cross-validation-groups` limits the request to the nodes of the groups you name. The value is one [`group-label`](../configuration/config-file.md#direct-rpc-upstream-nodes), or several separated by commas. Names are case-sensitive. Nodes with no label are the group `default`.
+
+Send it together with the two headers above. On a read with no cross-validation, the header alone is refused. See [Ask only some groups](../configuration/failover/cross-validation.md#ask-only-some-groups) for what is refused, where the header is ignored, and how to check which nodes were asked.
+
+**When to use:** the answer must come from some of your nodes only. For example, ask what your third-party nodes agree on, without an answer from your own nodes.
+
 ## Combining directives
 
 You can send several directive headers on one request:
@@ -251,9 +266,10 @@ Smart Router adds metadata to every response about how the relay was served. The
 | `Provider-Latest-Block` | Latest block the serving node reported. |
 | `router-hedge-triggered` | `true` when the router sent a parallel [hedged](../configuration/failover/hedge.md) attempt for this request. Absent otherwise; never `false`. |
 | `router-fast-tx-participants` | On a write only: the nodes the router sent it to, in brackets and space-separated, e.g. `[node-a node-b]`. A single name means the write was not broadcast, for example because it was [pinned](#pin-to-a-specific-node). |
-| `Router-Write-Outcome` | On a write: what became of it across the nodes it went to. On GraphQL: `accepted`, `rejected`, `unknown` (it may have run) or `not_sent`. On JSON-RPC and Tendermint RPC, only when no node accepted the write: `unknown`, `not_sent`, or `rejected` when the nodes refused it with `401`, `402` or `403`. A node's own JSON-RPC answer to the write, such as `nonce too low`, is passed on without it. On gRPC, on a Cosmos `BroadcastTx`, a Concordium `SendBlockItem` or a Sui `ExecuteTransaction`: `accepted`, `rejected`, `unknown` or `not_sent`. A node's own `INVALID_ARGUMENT` is passed on without it. Never on REST. See [Writes](../interfaces/jsonrpc.md#writes), [Writes](../interfaces/grpc.md#writes) and [Writes](../interfaces/graphql.md#writes). |
-| `Router-Tx-Hash` | Next to `Router-Write-Outcome`: the transaction's hash, when the router can compute it from the request. It can for an EVM raw transaction (`eth_sendRawTransaction`), a Solana `sendTransaction`, a Sui transaction on GraphQL, and a Cosmos `BroadcastTx` or a Concordium `SendBlockItem` on gRPC. On gRPC the hash can also come from the node's reply. On `unknown`, look it up before signing again. |
+| `Router-Write-Outcome` | On a write: what became of it across the nodes it went to. On GraphQL: `accepted`, `rejected`, `unknown` (it may have run) or `not_sent`. On JSON-RPC, `accepted` on an EVM transaction send that a node served or answered `already known` (see [A write a node holds is accepted](../configuration/failover/backup.md#a-write-a-node-holds-is-accepted)). Otherwise, on JSON-RPC and Tendermint RPC, only when no node accepted the write: `unknown`, `not_sent`, or `rejected` when the nodes refused it with `401`, `402` or `403`. A node's own JSON-RPC answer to the write, such as `nonce too low`, is passed on without it. On gRPC, on a Cosmos `BroadcastTx`, a Concordium `SendBlockItem` or a Sui `ExecuteTransaction`: `accepted`, `rejected`, `unknown` or `not_sent`. A node's own `INVALID_ARGUMENT` is passed on without it. On REST, only when no node accepted the write: `unknown`, `not_sent`, or `rejected` when every node refused it with `401`, `402` or `403`; a node's own answer is passed on without it. See [Writes](../interfaces/jsonrpc.md#writes), [Writes](../interfaces/grpc.md#writes), [Writes](../interfaces/graphql.md#writes) and [On REST](../configuration/failover/backup.md#on-rest). |
+| `Router-Tx-Hash` | Next to `Router-Write-Outcome`: the transaction's hash, when the router can compute it from the request. It can for an EVM raw transaction (`eth_sendRawTransaction`), a Solana `sendTransaction`, a Sui transaction on GraphQL, a Cosmos `BroadcastTx` or a Concordium `SendBlockItem` on gRPC, and a REST transaction submit on a chain the router has a formula for, such as a Cosmos SDK broadcast. On gRPC, and for a ZKsync EIP-712 transaction a node served on JSON-RPC, the hash can also come from the node's reply. On REST, a hash the node's reply names comes first. On `unknown`, look it up before signing again. |
 | `Router-Guid` | Unique request id. Use it to find the request in logs and traces. |
+| `Router-Error` | gRPC only, as a trailer on a reply the router writes itself: the router error's name, for example `NO_PROVIDER_ANSWER`, the same as the reason of the status's `google.rpc.ErrorInfo` detail. A node's reply never carries it. Routers up to v1.8.0 do not send it. See [Replies the router writes](../interfaces/grpc.md#replies-the-router-writes). |
 | `Router-Errored-Providers` | Nodes that errored on this request. |
 | `Router-Node-Errors-Providers` | Nodes that returned a node-level error. |
 | `router-identified-node-error` | The body is a node error that the router recognised, not a router failure. Present whether the error came from a live node or from a cache replay. On a JSON-RPC or Tendermint RPC [batch](../interfaces/jsonrpc.md#batches), it is also set when any element is an error while the others answered, so read each element. Such a batch is never cached and never served from the cache. **Not always a fault signal:** on an XRP Ledger `submit` it also marks a ledger verdict such as `tefPAST_SEQ`, and on a Cosmos broadcast (`POST /cosmos/tx/v1beta1/txs`) a refusal such as an account sequence mismatch (see [Cosmos broadcast refusals](../reference/error-codes.md#cosmos-broadcast-refusals)). In both cases the node answered correctly and is not penalised. |
@@ -263,9 +279,13 @@ Smart Router adds metadata to every response about how the relay was served. The
 | `Router-Relay-Timeout-Applied` | The per-attempt timeout the router used, as a Go duration, after [bounding `router-relay-timeout`](#override-the-per-attempt-timeout). Only present on a request that sent that header. When the router ignored the value, it carries the router's own timeout. Absent on a request the router turned away before it began routing it, such as a body that is not valid JSON or a method the chain spec turns off, and on a cross-validated request refused with `insufficient-capacity` or `insufficient-groups`. |
 | `router-selection-stats` | Node-selection debug stats. Only present when the router runs with `--enable-selection-stats`. |
 
-When cross-validation runs, the router also returns `router-cross-validation-status`, `router-cross-validation-agreeing-providers`, `router-cross-validation-disagreeing-providers` and `router-cross-validation-pending-providers` (queried providers whose answer had not arrived when the reply was built). On failure, it also returns `router-cross-validation-failure-reason` (`no-agreement`, `insufficient-responses`, `diversity-unmet`, `group-quorum-unmet`, or a structural `insufficient-capacity` / `insufficient-groups`).
+When cross-validation runs, the router also returns `router-cross-validation-status`, `router-cross-validation-all-providers` (the nodes asked), `router-cross-validation-agreeing-providers`, `router-cross-validation-disagreeing-providers` and `router-cross-validation-pending-providers` (queried providers whose answer had not arrived when the reply was built). On failure, it also returns `router-cross-validation-failure-reason` (`no-agreement`, `insufficient-responses`, `diversity-unmet`, `group-quorum-unmet`, or a structural `insufficient-capacity` / `insufficient-groups`).
 
 A failed quorum also returns `router-cross-validation-plurality-size` and `router-cross-validation-plurality-providers`. They show how many providers returned the most common response, and which ones (sorted, comma-separated). The providers list is empty on a tie. The size is `0` when no non-empty response arrived. These headers name who came closest, not who was right, so `router-cross-validation-disagreeing-providers` still lists every provider that answered. A structural `insufficient-capacity` / `insufficient-groups` failure queries no provider and returns neither header.
+
+On HTTP, a header value with a control character in it, a byte below `0x20` or the byte
+`0x7F`, goes with each such byte, and each `%` in the value, percent-encoded, for example
+`%00` and `%25`. Any other value goes as it is.
 
 ### Upstream response headers
 
